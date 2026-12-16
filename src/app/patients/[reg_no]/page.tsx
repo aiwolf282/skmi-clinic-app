@@ -1,20 +1,31 @@
 'use client';
 
-import { useEffect, useState, use, Suspense } from 'react';
+import { useEffect, useState, use, Suspense, useCallback } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { supabase } from '@/lib/supabase';
 
 function PatientProfileContent({ params }: { params: Promise<{ reg_no: string }> }) {
   const router = useRouter();
-  const { reg_no: rawRegNo } = use(params);
-  const regNo = decodeURIComponent(rawRegNo);
+  const searchParams = useSearchParams();
+  const resolvedParams = use(params);
+  const regNo = decodeURIComponent(resolvedParams?.reg_no || '').trim();
+
+  const branchParam = searchParams.get('branch')?.toLowerCase();
+  const branch: 'nagercoil' | 'tenkasi' | null =
+    branchParam === 'tenkasi'
+      ? 'tenkasi'
+      : branchParam === 'nagercoil'
+      ? 'nagercoil'
+      : null;
 
   const [patient, setPatient] = useState<any>(null);
   const [histories, setHistories] = useState<any[]>([]);
   const [consultations, setConsultations] = useState<any[]>([]);
   const [labs, setLabs] = useState<any[]>([]);
   const [bills, setBills] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [tab, setTab] = useState<'history' | 'consultations' | 'labs' | 'bills'>('history');
   const [deleting, setDeleting] = useState(false);
 
@@ -40,30 +51,112 @@ function PatientProfileContent({ params }: { params: Promise<{ reg_no: string }>
     private_report_url: '',
   });
 
+  const loadAll = useCallback(async () => {
+    if (!regNo) {
+      setErrorMsg('Missing patient registration number in URL.');
+      setLoading(false);
+      return;
+    }
+
+    setLoading(true);
+    setErrorMsg(null);
+
+    try {
+      const { data: allMatching, error: pErr } = await supabase
+        .from('patients')
+        .select('*')
+        .eq('reg_no', regNo);
+
+      if (pErr) {
+        setErrorMsg(`Patient query failed: ${pErr.message}`);
+        setPatient(null);
+        setLoading(false);
+        return;
+      }
+
+      const rows = Array.isArray(allMatching) ? allMatching : [];
+      const matchedPatient =
+        (branch
+          ? rows.find((r: any) => String(r.branch || '').toLowerCase() === branch)
+          : null) || rows[0] || null;
+
+      if (!matchedPatient) {
+        setPatient(null);
+        setErrorMsg(
+          branch
+            ? `No patient found for REG.NO #${regNo} (branch: ${branch}).`
+            : `No patient found for REG.NO #${regNo}.`
+        );
+        setLoading(false);
+        return;
+      }
+
+      setPatient(matchedPatient);
+      setLoading(false);
+
+      const targetBranch = matchedPatient.branch || branch;
+
+      const fetchChildSafe = async (table: string, orderCol: string) => {
+        try {
+          if (targetBranch) {
+            const { data: branchedData, error: branchedErr } = await supabase
+              .from(table)
+              .select('*')
+              .eq('reg_no', regNo)
+              .eq('branch', targetBranch);
+            if (!branchedErr && Array.isArray(branchedData) && branchedData.length > 0) {
+              return [...branchedData].sort((a: any, b: any) =>
+                String(b?.[orderCol] || b?.created_at || '').localeCompare(
+                  String(a?.[orderCol] || a?.created_at || '')
+                )
+              );
+            }
+          }
+          const { data: fallbackData, error: fallbackErr } = await supabase
+            .from(table)
+            .select('*')
+            .eq('reg_no', regNo);
+          if (fallbackErr || !Array.isArray(fallbackData)) return [];
+          return [...fallbackData].sort((a: any, b: any) =>
+            String(b?.[orderCol] || b?.created_at || '').localeCompare(
+              String(a?.[orderCol] || a?.created_at || '')
+            )
+          );
+        } catch {
+          return [];
+        }
+      };
+
+      const [hData, cData, lData, bData] = await Promise.all([
+        fetchChildSafe('patient_histories', 'date_recorded'),
+        fetchChildSafe('consultations', 'visit_date'),
+        fetchChildSafe('lab_reports', 'report_date'),
+        fetchChildSafe('bills', 'bill_date'),
+      ]);
+
+      setHistories(hData);
+      setConsultations(cData);
+      setLabs(lData);
+      setBills(bData);
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Unexpected error while loading patient profile.');
+      setPatient(null);
+      setLoading(false);
+    }
+  }, [regNo, branch]);
+
   useEffect(() => {
     const today = new Date().toISOString().split('T')[0];
     setLabForm((prev) => ({ ...prev, report_date: prev.report_date || today }));
     loadAll();
-  }, [regNo]);
-
-  async function loadAll() {
-    const [pRes, hRes, cRes, lRes, bRes] = await Promise.all([
-      supabase.from('patients').select('*').eq('reg_no', regNo).single(),
-      supabase.from('patient_histories').select('*').eq('reg_no', regNo).order('date_recorded', { ascending: false }),
-      supabase.from('consultations').select('*').eq('reg_no', regNo).order('visit_date', { ascending: false }),
-      supabase.from('lab_reports').select('*').eq('reg_no', regNo).order('report_date', { ascending: false }),
-      supabase.from('bills').select('*').eq('reg_no', regNo).order('bill_date', { ascending: false }),
-    ]);
-    if (pRes.data) setPatient(pRes.data);
-    if (hRes.data) setHistories(hRes.data);
-    if (cRes.data) setConsultations(cRes.data);
-    if (lRes.data) setLabs(lRes.data);
-    if (bRes.data) setBills(bRes.data);
-  }
+  }, [loadAll]);
 
   async function updatePatient(e: React.FormEvent) {
     e.preventDefault();
-    const { error } = await supabase
+    if (!patient) return;
+
+    const activeBranch = patient.branch || branch;
+    let query = supabase
       .from('patients')
       .update({
         patient_name: patient.patient_name,
@@ -74,31 +167,51 @@ function PatientProfileContent({ params }: { params: Promise<{ reg_no: string }>
         updated_at: new Date().toISOString(),
       })
       .eq('reg_no', regNo);
+
+    if (patient.id) {
+      query = query.eq('id', patient.id);
+    } else if (activeBranch) {
+      query = query.eq('branch', activeBranch);
+    }
+
+    const { error } = await query;
     if (error) alert(error.message);
     else alert('Patient details updated.');
   }
 
   async function deletePatient() {
     if (!patient) return;
+    const activeBranch = patient.branch || branch;
     const confirmed = window.confirm(
       `Delete patient #${patient.reg_no} (${patient.patient_name})? This action cannot be undone.`
     );
     if (!confirmed) return;
 
     setDeleting(true);
-    const { error } = await supabase.from('patients').delete().eq('reg_no', regNo);
+    let query = supabase.from('patients').delete().eq('reg_no', regNo);
+    if (patient.id) {
+      query = query.eq('id', patient.id);
+    } else if (activeBranch) {
+      query = query.eq('branch', activeBranch);
+    }
+
+    const { error } = await query;
     setDeleting(false);
 
     if (error) {
       alert('Could not delete patient: ' + error.message);
     } else {
-      router.push('/');
+      router.push(activeBranch ? `/reception?branch=${activeBranch}` : '/');
     }
   }
 
   async function addHistory(e: React.FormEvent) {
     e.preventDefault();
-    const { error } = await supabase.from('patient_histories').insert([{ reg_no: regNo, ...historyForm }]);
+    const activeBranch = patient?.branch || branch;
+    const payload: Record<string, any> = { reg_no: regNo, ...historyForm };
+    if (activeBranch) payload.branch = activeBranch;
+
+    const { error } = await supabase.from('patient_histories').insert([payload]);
     if (error) alert(error.message);
     else {
       setHistoryForm({
@@ -112,9 +225,15 @@ function PatientProfileContent({ params }: { params: Promise<{ reg_no: string }>
   async function addLabReport(e: React.FormEvent) {
     e.preventDefault();
     const today = new Date().toISOString().split('T')[0];
-    const { error } = await supabase.from('lab_reports').insert([
-      { reg_no: regNo, ...labForm, report_date: labForm.report_date || today },
-    ]);
+    const activeBranch = patient?.branch || branch;
+    const payload: Record<string, any> = {
+      reg_no: regNo,
+      ...labForm,
+      report_date: labForm.report_date || today,
+    };
+    if (activeBranch) payload.branch = activeBranch;
+
+    const { error } = await supabase.from('lab_reports').insert([payload]);
     if (error) alert(error.message);
     else {
       setLabForm({
@@ -125,7 +244,37 @@ function PatientProfileContent({ params }: { params: Promise<{ reg_no: string }>
     }
   }
 
-  if (!patient) return <div className="p-8 text-slate-500">Loading patient #{regNo}...</div>;
+  if (loading) {
+    return <div className="p-8 text-slate-500">Loading patient #{regNo}...</div>;
+  }
+
+  if (!patient) {
+    return (
+      <main className="mx-auto max-w-3xl space-y-4 p-8">
+        <div className="rounded-xl border border-amber-200 bg-amber-50 p-5 text-sm text-amber-950">
+          <p className="font-semibold">Unable to display patient #{regNo}</p>
+          <p className="mt-1">{errorMsg || 'Patient record not found.'}</p>
+        </div>
+        <div className="flex gap-3">
+          <Link
+            href={branch ? `/reception?branch=${branch}` : '/'}
+            className="rounded-lg border bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+          >
+            &larr; Back to Reception
+          </Link>
+          <button
+            type="button"
+            onClick={loadAll}
+            className="rounded-lg bg-emerald-700 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-800"
+          >
+            Retry
+          </button>
+        </div>
+      </main>
+    );
+  }
+
+  const effectiveBranch = patient.branch || branch || 'nagercoil';
 
   return (
     <main className="mx-auto max-w-7xl space-y-6 p-6">
@@ -139,7 +288,7 @@ function PatientProfileContent({ params }: { params: Promise<{ reg_no: string }>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <Link
-              href={`/consultations?reg_no=${encodeURIComponent(patient.reg_no)}`}
+              href={`/consultations?reg_no=${encodeURIComponent(patient.reg_no)}&branch=${encodeURIComponent(effectiveBranch)}`}
               className="rounded-lg bg-emerald-700 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-800"
             >
               + Start New Consultation
@@ -289,7 +438,7 @@ function PatientProfileContent({ params }: { params: Promise<{ reg_no: string }>
                     className="rounded border px-3 py-1 text-xs font-medium hover:bg-slate-100">
                     Print Rx
                   </Link>
-                  <Link href={`/billing?visit_id=${encodeURIComponent(c.visit_id)}&reg_no=${encodeURIComponent(regNo)}`}
+                  <Link href={`/billing?visit_id=${encodeURIComponent(c.visit_id)}&reg_no=${encodeURIComponent(regNo)}&branch=${encodeURIComponent(effectiveBranch)}`}
                     className="rounded bg-emerald-700 px-3 py-1 text-xs font-medium text-white hover:bg-emerald-800">
                     Bill Visit
                   </Link>

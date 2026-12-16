@@ -13,7 +13,7 @@ export default function PharmacyPage() {
     low_stock_threshold: '10',
   });
   const [inwardForm, setInwardForm] = useState({
-    inward_date: new Date().toISOString().split('T')[0],
+    inward_date: '',
     medicine_code: '',
     batch_no: '',
     expiry_date: '',
@@ -21,13 +21,23 @@ export default function PharmacyPage() {
     quantity: '',
     unit_cost: '',
   });
+
+  useEffect(() => {
+    const today = new Date().toISOString().split('T')[0];
+    setInwardForm((prev) => (prev.inward_date ? prev : { ...prev, inward_date: today }));
+  }, []);
   const [adjForm, setAdjForm] = useState({
-    adj_date: new Date().toISOString().split('T')[0],
+    adj_date: '',
     medicine_code: '',
     signed_quantity: '',
     reason: '',
     batch_no: '',
   });
+
+  useEffect(() => {
+    const today = new Date().toISOString().split('T')[0];
+    setAdjForm((prev) => (prev.adj_date ? prev : { ...prev, adj_date: today }));
+  }, []);
 
   useEffect(() => {
     loadData();

@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState, Suspense } from 'react';
+import { useEffect, useState, Suspense, useCallback } from 'react';
 import { useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import { supabase } from '@/lib/supabase';
@@ -9,10 +9,14 @@ function BillingWorkspace() {
   const searchParams = useSearchParams();
   const qVisit = searchParams.get('visit_id') || '';
   const qReg = searchParams.get('reg_no') || '';
+  const branchParam = searchParams.get('branch')?.toLowerCase();
+  const branch: 'nagercoil' | 'tenkasi' =
+    branchParam === 'tenkasi' ? 'tenkasi' : 'nagercoil';
 
   const [bills, setBills] = useState<any[]>([]);
   const [billForm, setBillForm] = useState({
     bill_id: `BILL-${Date.now().toString().slice(-6)}`,
+    branch,
     visit_id: qVisit,
     reg_no: qReg,
     bill_date: new Date().toISOString().split('T')[0],
@@ -25,37 +29,69 @@ function BillingWorkspace() {
     payment_mode: 'Cash',
   });
 
-  useEffect(() => {
-    loadBills();
-    if (qVisit) pullMedicineCharge(qVisit);
-  }, [qVisit]);
-
-  async function loadBills() {
+  const loadBills = useCallback(async () => {
     const { data } = await supabase
       .from('bills')
-      .select('*, patients(patient_name)')
+      .select('*')
+      .eq('branch', branch)
       .order('created_at', { ascending: false })
       .limit(30);
-    if (data) setBills(data);
-  }
 
-  async function pullMedicineCharge(visitId: string) {
-    if (!visitId) return;
-    const { data } = await supabase
-      .from('prescription_items')
-      .select('charge')
-      .eq('visit_id', visitId)
-      .eq('confirmed', 'Yes');
-    const total = (data || []).reduce((acc, r) => acc + Number(r.charge || 0), 0);
-    setBillForm((prev) => ({ ...prev, medicine_charge: total }));
-  }
+    if (!data) return;
+
+    const { data: branchPatients } = await supabase
+      .from('patients')
+      .select('reg_no, patient_name')
+      .eq('branch', branch);
+
+    const nameMap = new Map<string, string>();
+    (branchPatients || []).forEach((p: any) => {
+      nameMap.set(String(p.reg_no), p.patient_name || '');
+    });
+
+    setBills(
+      data.map((b: any) => ({
+        ...b,
+        patients: { patient_name: nameMap.get(String(b.reg_no)) || null },
+      }))
+    );
+  }, [branch]);
+
+  const pullMedicineCharge = useCallback(
+    async (visitId: string) => {
+      if (!visitId) return;
+      const { data } = await supabase
+        .from('prescription_items')
+        .select('charge')
+        .eq('visit_id', visitId)
+        .eq('branch', branch)
+        .eq('confirmed', 'Yes');
+      const total = (data || []).reduce((acc, r) => acc + Number(r.charge || 0), 0);
+      setBillForm((prev) => ({ ...prev, medicine_charge: total }));
+    },
+    [branch]
+  );
+
+  useEffect(() => {
+    setBillForm((prev) => ({
+      ...prev,
+      branch,
+      visit_id: qVisit || prev.visit_id,
+      reg_no: qReg || prev.reg_no,
+    }));
+    loadBills();
+    if (qVisit) pullMedicineCharge(qVisit);
+  }, [branch, qVisit, qReg, loadBills, pullMedicineCharge]);
 
   async function saveBill(e: React.FormEvent) {
     e.preventDefault();
+    const activeBranch = billForm.branch || branch;
     const { error } = await supabase.from('bills').upsert([
       {
         ...billForm,
-        visit_id: billForm.visit_id || null,
+        branch: activeBranch,
+        reg_no: billForm.reg_no.trim(),
+        visit_id: billForm.visit_id.trim() || null,
         consultation_fee: Number(billForm.consultation_fee),
         acupuncture_fee: Number(billForm.acupuncture_fee),
         other_fee: Number(billForm.other_fee),
@@ -67,7 +103,7 @@ function BillingWorkspace() {
     if (error) alert(error.message);
     else {
       loadBills();
-      alert(`Bill ${billForm.bill_id} saved!`);
+      alert(`Bill ${billForm.bill_id} (${activeBranch.toUpperCase()}) saved!`);
     }
   }
 
@@ -77,15 +113,23 @@ function BillingWorkspace() {
     const amt = Number(amtStr);
     if (isNaN(amt) || amt <= 0) return alert('Invalid amount');
 
+    const activeBranch = bill.branch || branch;
     const { error: payErr } = await supabase.from('bill_payments').insert([
-      { bill_id: bill.bill_id, amount: amt, payment_mode: 'Cash', notes: 'Follow-up receipt' },
+      {
+        branch: activeBranch,
+        bill_id: bill.bill_id,
+        amount: amt,
+        payment_mode: 'Cash',
+        notes: 'Follow-up receipt',
+      },
     ]);
     if (payErr) return alert(payErr.message);
 
     await supabase
       .from('bills')
       .update({ received: Number(bill.received) + amt })
-      .eq('bill_id', bill.bill_id);
+      .eq('bill_id', bill.bill_id)
+      .eq('branch', activeBranch);
 
     loadBills();
   }
@@ -101,6 +145,23 @@ function BillingWorkspace() {
 
   return (
     <main className="mx-auto max-w-7xl space-y-6 p-6">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-white px-5 py-3 shadow-sm">
+        <div>
+          <span className="text-xs font-semibold uppercase tracking-wider text-emerald-700">
+            Active Branch
+          </span>
+          <h1 className="text-base font-bold text-emerald-950">
+            SREEKUMAR MARUTHUVA ILLAM {branch.toUpperCase()}
+          </h1>
+        </div>
+        <Link
+          href={`/reception?branch=${branch}`}
+          className="rounded border px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+        >
+          &larr; Back to Reception
+        </Link>
+      </div>
+
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
         <section className="rounded-xl border bg-white p-5 shadow-sm lg:col-span-5">
           <h2 className="mb-4 text-lg font-bold text-emerald-950">Generate Visit Bill</h2>
@@ -197,7 +258,9 @@ function BillingWorkspace() {
         </section>
 
         <section className="rounded-xl border bg-white p-5 shadow-sm lg:col-span-7">
-          <h2 className="mb-4 text-lg font-bold text-emerald-950">Recent Bills</h2>
+          <h2 className="mb-4 text-lg font-bold text-emerald-950">
+            Recent Bills — {branch.toUpperCase()}
+          </h2>
           <div className="overflow-x-auto">
             <table className="w-full text-left text-sm">
               <thead className="border-b text-xs uppercase text-slate-500">
@@ -221,7 +284,10 @@ function BillingWorkspace() {
                     <td className="text-emerald-700">₹{b.received}</td>
                     <td className={Number(b.outstanding) > 0 ? 'font-bold text-red-600' : ''}>₹{b.outstanding}</td>
                     <td className="space-x-2">
-                      <Link href={`/print/bill/${encodeURIComponent(b.bill_id)}`} className="text-emerald-700 underline">
+                      <Link
+                        href={`/print/bill/${encodeURIComponent(b.bill_id)}?branch=${encodeURIComponent(b.branch || branch)}`}
+                        className="text-emerald-700 underline"
+                      >
                         Print
                       </Link>
                       {Number(b.outstanding) > 0 && (

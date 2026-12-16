@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState, Suspense } from 'react';
+import { useEffect, useState, Suspense, useCallback } from 'react';
 import { useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import { supabase } from '@/lib/supabase';
@@ -9,6 +9,9 @@ function ConsultationWorkspace() {
   const searchParams = useSearchParams();
   const initialReg = searchParams.get('reg_no') || '';
   const initialToken = searchParams.get('token') || '';
+  const branchParam = searchParams.get('branch')?.toLowerCase();
+  const branch: 'nagercoil' | 'tenkasi' =
+    branchParam === 'tenkasi' ? 'tenkasi' : 'nagercoil';
 
   const [medicines, setMedicines] = useState<any[]>([]);
   const [recentVisits, setRecentVisits] = useState<any[]>([]);
@@ -17,6 +20,7 @@ function ConsultationWorkspace() {
 
   const [visitForm, setVisitForm] = useState({
     visit_id: `VIS-${Date.now().toString().slice(-6)}`,
+    branch,
     reg_no: initialReg,
     visit_date: new Date().toISOString().split('T')[0],
     queue_token: initialToken,
@@ -47,42 +51,74 @@ function ConsultationWorkspace() {
     confirmed: 'Yes',
   });
 
+  const loadMedicines = useCallback(async () => {
+    const { data } = await supabase.from('medicines').select('*').order('medicine_name');
+    if (data) setMedicines(data);
+  }, []);
+
+  const loadRecentVisits = useCallback(async () => {
+    const { data } = await supabase
+      .from('consultations')
+      .select('*')
+      .eq('branch', branch)
+      .order('created_at', { ascending: false })
+      .limit(15);
+
+    if (!data) return;
+
+    const { data: branchPatients } = await supabase
+      .from('patients')
+      .select('reg_no, patient_name')
+      .eq('branch', branch);
+
+    const nameMap = new Map<string, string>();
+    (branchPatients || []).forEach((p: any) => {
+      nameMap.set(String(p.reg_no), p.patient_name || '');
+    });
+
+    setRecentVisits(
+      data.map((v: any) => ({
+        ...v,
+        patients: { patient_name: nameMap.get(String(v.reg_no)) || null },
+      }))
+    );
+  }, [branch]);
+
+  const loadRxItems = useCallback(
+    async (visitId: string) => {
+      const { data } = await supabase
+        .from('prescription_items')
+        .select('*')
+        .eq('visit_id', visitId)
+        .eq('branch', branch)
+        .order('created_at', { ascending: true });
+      if (data) setRxItems(data);
+    },
+    [branch]
+  );
+
   useEffect(() => {
+    setVisitForm((prev) => ({
+      ...prev,
+      branch,
+      reg_no: initialReg || prev.reg_no,
+      queue_token: initialToken || prev.queue_token,
+    }));
     loadMedicines();
     loadRecentVisits();
-  }, []);
+  }, [branch, initialReg, initialToken, loadMedicines, loadRecentVisits]);
 
   useEffect(() => {
     if (activeVisitId) loadRxItems(activeVisitId);
-  }, [activeVisitId]);
-
-  async function loadMedicines() {
-    const { data } = await supabase.from('medicines').select('*').order('medicine_name');
-    if (data) setMedicines(data);
-  }
-
-  async function loadRecentVisits() {
-    const { data } = await supabase
-      .from('consultations')
-      .select('*, patients(patient_name)')
-      .order('created_at', { ascending: false })
-      .limit(15);
-    if (data) setRecentVisits(data);
-  }
-
-  async function loadRxItems(visitId: string) {
-    const { data } = await supabase
-      .from('prescription_items')
-      .select('*')
-      .eq('visit_id', visitId)
-      .order('created_at', { ascending: true });
-    if (data) setRxItems(data);
-  }
+  }, [activeVisitId, loadRxItems]);
 
   async function saveConsultation(e: React.FormEvent) {
     e.preventDefault();
+    const activeBranch = visitForm.branch || branch;
     const payload: any = {
       ...visitForm,
+      branch: activeBranch,
+      reg_no: visitForm.reg_no.trim(),
       weight_kg: visitForm.weight_kg ? Number(visitForm.weight_kg) : null,
       height_cm: visitForm.height_cm ? Number(visitForm.height_cm) : null,
       pulse: visitForm.pulse ? Number(visitForm.pulse) : null,
@@ -95,7 +131,7 @@ function ConsultationWorkspace() {
     } else {
       setActiveVisitId(visitForm.visit_id);
       loadRecentVisits();
-      alert(`Consultation ${visitForm.visit_id} saved! You can now add medicines on the right.`);
+      alert(`Consultation ${visitForm.visit_id} (${activeBranch.toUpperCase()}) saved! You can now add medicines on the right.`);
     }
   }
 
@@ -105,10 +141,12 @@ function ConsultationWorkspace() {
     const med = medicines.find((m) => m.code === rxForm.medicine_code);
     if (!med) return alert('Select a medicine.');
 
+    const activeBranch = visitForm.branch || branch;
     const { error } = await supabase.from('prescription_items').insert([
       {
+        branch: activeBranch,
         visit_id: activeVisitId,
-        reg_no: visitForm.reg_no,
+        reg_no: visitForm.reg_no.trim(),
         rx_date: visitForm.visit_date,
         medicine_code: med.code,
         medicine_name_snapshot: med.medicine_name,
@@ -156,6 +194,23 @@ function ConsultationWorkspace() {
 
   return (
     <main className="mx-auto max-w-7xl space-y-6 p-6">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-white px-5 py-3 shadow-sm">
+        <div>
+          <span className="text-xs font-semibold uppercase tracking-wider text-emerald-700">
+            Active Branch
+          </span>
+          <h1 className="text-base font-bold text-emerald-950">
+            SREEKUMAR MARUTHUVA ILLAM {branch.toUpperCase()}
+          </h1>
+        </div>
+        <Link
+          href={`/reception?branch=${branch}`}
+          className="rounded border px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+        >
+          &larr; Back to Reception
+        </Link>
+      </div>
+
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
         <section className="rounded-xl border bg-white p-5 shadow-sm lg:col-span-7">
           <div className="mb-4 flex items-center justify-between">
@@ -166,7 +221,7 @@ function ConsultationWorkspace() {
                 const newId = `VIS-${Date.now().toString().slice(-6)}`;
                 setActiveVisitId('');
                 setRxItems([]);
-                setVisitForm({ ...visitForm, visit_id: newId });
+                setVisitForm({ ...visitForm, branch, visit_id: newId });
               }}
               className="rounded border px-2.5 py-1 text-xs font-medium hover:bg-slate-100"
             >
@@ -263,7 +318,7 @@ function ConsultationWorkspace() {
             </div>
 
             <button type="submit" className="w-full rounded-lg bg-emerald-700 py-2.5 font-semibold text-white hover:bg-emerald-800">
-              Save Consultation & Unlock Prescription
+              Save Consultation &amp; Unlock Prescription
             </button>
           </form>
         </section>
@@ -273,13 +328,13 @@ function ConsultationWorkspace() {
             <h2 className="text-lg font-bold text-emerald-950">Prescription ({activeVisitId || 'Unsaved'})</h2>
             {activeVisitId && (
               <div className="flex gap-2">
-                <Link href={`/print/prescription/${encodeURIComponent(activeVisitId)}`}
+                <Link href={`/print/prescription/${encodeURIComponent(activeVisitId)}?branch=${encodeURIComponent(branch)}`}
                   className="rounded border px-3 py-1 text-xs font-semibold hover:bg-slate-100">
                   Print Rx
                 </Link>
-                <Link href={`/billing?visit_id=${encodeURIComponent(activeVisitId)}&reg_no=${encodeURIComponent(visitForm.reg_no)}`}
+                <Link href={`/billing?visit_id=${encodeURIComponent(activeVisitId)}&reg_no=${encodeURIComponent(visitForm.reg_no)}&branch=${encodeURIComponent(branch)}`}
                   className="rounded bg-amber-600 px-3 py-1 text-xs font-semibold text-white hover:bg-amber-700">
-                  Go to Billing →
+                  Go to Billing &rarr;
                 </Link>
               </div>
             )}
@@ -347,7 +402,7 @@ function ConsultationWorkspace() {
                 <div>
                   <p className="font-semibold">{item.medicine_name_snapshot}</p>
                   <p className="text-xs text-slate-500">
-                    {item.dosage} ({item.bf_af}) • {item.days}d • Qty: {item.dispensed_qty} × ₹{item.unit_price_snapshot} = <strong>₹{item.charge}</strong>
+                    {item.dosage} ({item.bf_af}) • {item.days}d • Qty: {item.dispensed_qty} &times; ₹{item.unit_price_snapshot} = <strong>₹{item.charge}</strong>
                   </p>
                 </div>
                 <div className="flex items-center gap-1.5">
@@ -360,7 +415,7 @@ function ConsultationWorkspace() {
                     {item.confirmed}
                   </button>
                   <button onClick={() => deleteRxItem(item.id)} className="text-xs text-red-600 hover:underline">
-                    ×
+                    &times;
                   </button>
                 </div>
               </div>
@@ -370,7 +425,9 @@ function ConsultationWorkspace() {
       </div>
 
       <section className="rounded-xl border bg-white p-5 shadow-sm">
-        <h3 className="mb-3 font-semibold text-slate-800">Recent Consultations (Click to Load Rx)</h3>
+        <h3 className="mb-3 font-semibold text-slate-800">
+          Recent Consultations — {branch.toUpperCase()} (Click to Load Rx)
+        </h3>
         <div className="flex flex-wrap gap-2">
           {recentVisits.map((v) => (
             <button
@@ -378,6 +435,7 @@ function ConsultationWorkspace() {
               onClick={() => {
                 setVisitForm({
                   ...v,
+                  branch: v.branch || branch,
                   bp: v.bp || '', weight_kg: v.weight_kg || '', height_cm: v.height_cm || '',
                   pulse: v.pulse || '', spo2: v.spo2 || '', complaints: v.complaints || '',
                   examination: v.examination || '', naadi_siddha: v.naadi_siddha || '',
