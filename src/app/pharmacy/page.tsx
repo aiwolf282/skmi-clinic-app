@@ -1,0 +1,215 @@
+'use client';
+
+import { useEffect, useState } from 'react';
+import { supabase } from '@/lib/supabase';
+
+export default function PharmacyPage() {
+  const [medicines, setMedicines] = useState<any[]>([]);
+  const [medForm, setMedForm] = useState({
+    code: '',
+    medicine_name: '',
+    unit: 'Nos',
+    selling_price: '',
+    low_stock_threshold: '10',
+  });
+  const [inwardForm, setInwardForm] = useState({
+    inward_date: new Date().toISOString().split('T')[0],
+    medicine_code: '',
+    batch_no: '',
+    expiry_date: '',
+    supplier: '',
+    quantity: '',
+    unit_cost: '',
+  });
+  const [adjForm, setAdjForm] = useState({
+    adj_date: new Date().toISOString().split('T')[0],
+    medicine_code: '',
+    signed_quantity: '',
+    reason: '',
+    batch_no: '',
+  });
+
+  useEffect(() => {
+    loadData();
+  }, []);
+
+  async function loadData() {
+    const { data } = await supabase.from('medicines').select('*').order('medicine_name');
+    if (data) setMedicines(data);
+  }
+
+  async function addMedicine(e: React.FormEvent) {
+    e.preventDefault();
+    const { error } = await supabase.from('medicines').upsert([
+      {
+        code: medForm.code.trim().toUpperCase(),
+        medicine_name: medForm.medicine_name.trim(),
+        unit: medForm.unit,
+        selling_price: Number(medForm.selling_price || 0),
+        low_stock_threshold: Number(medForm.low_stock_threshold || 10),
+      },
+    ]);
+    if (error) alert(error.message);
+    else {
+      setMedForm({ code: '', medicine_name: '', unit: 'Nos', selling_price: '', low_stock_threshold: '10' });
+      loadData();
+    }
+  }
+
+  async function addStockInward(e: React.FormEvent) {
+    e.preventDefault();
+    const { error } = await supabase.from('stock_inward').insert([
+      {
+        ...inwardForm,
+        expiry_date: inwardForm.expiry_date || null,
+        quantity: Number(inwardForm.quantity),
+        unit_cost: Number(inwardForm.unit_cost || 0),
+      },
+    ]);
+    if (error) alert(error.message);
+    else {
+      setInwardForm({
+        inward_date: new Date().toISOString().split('T')[0],
+        medicine_code: '', batch_no: '', expiry_date: '', supplier: '', quantity: '', unit_cost: '',
+      });
+      loadData();
+    }
+  }
+
+  async function addStockAdjustment(e: React.FormEvent) {
+    e.preventDefault();
+    const { error } = await supabase.from('stock_adjustments').insert([
+      {
+        ...adjForm,
+        signed_quantity: Number(adjForm.signed_quantity),
+      },
+    ]);
+    if (error) alert(error.message);
+    else {
+      setAdjForm({
+        adj_date: new Date().toISOString().split('T')[0],
+        medicine_code: '', signed_quantity: '', reason: '', batch_no: '',
+      });
+      loadData();
+    }
+  }
+
+  return (
+    <main className="mx-auto max-w-7xl space-y-6 p-6">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
+        <form onSubmit={addMedicine} className="space-y-3 rounded-xl border bg-white p-5 shadow-sm text-sm">
+          <h2 className="text-base font-bold text-emerald-950">1. Add / Update Medicine Master</h2>
+          <div className="grid grid-cols-2 gap-2">
+            <input required placeholder="Code (e.g. MED01)" className="rounded border p-2"
+              value={medForm.code} onChange={(e) => setMedForm({ ...medForm, code: e.target.value })} />
+            <input required placeholder="Unit (Tab, Bottle, gm)" className="rounded border p-2"
+              value={medForm.unit} onChange={(e) => setMedForm({ ...medForm, unit: e.target.value })} />
+          </div>
+          <input required placeholder="Medicine Name" className="w-full rounded border p-2"
+            value={medForm.medicine_name} onChange={(e) => setMedForm({ ...medForm, medicine_name: e.target.value })} />
+          <div className="grid grid-cols-2 gap-2">
+            <input required type="number" step="0.01" placeholder="Selling Price (₹)" className="rounded border p-2"
+              value={medForm.selling_price} onChange={(e) => setMedForm({ ...medForm, selling_price: e.target.value })} />
+            <input type="number" placeholder="Low Stock Alert" className="rounded border p-2"
+              value={medForm.low_stock_threshold} onChange={(e) => setMedForm({ ...medForm, low_stock_threshold: e.target.value })} />
+          </div>
+          <button type="submit" className="w-full rounded bg-emerald-700 py-2 font-medium text-white hover:bg-emerald-800">
+            Save Medicine
+          </button>
+        </form>
+
+        <form onSubmit={addStockInward} className="space-y-3 rounded-xl border bg-white p-5 shadow-sm text-sm">
+          <h2 className="text-base font-bold text-emerald-950">2. Stock Inward (Purchase)</h2>
+          <select required className="w-full rounded border bg-white p-2"
+            value={inwardForm.medicine_code} onChange={(e) => setInwardForm({ ...inwardForm, medicine_code: e.target.value })}>
+            <option value="">-- Select Medicine --</option>
+            {medicines.map((m) => (
+              <option key={m.code} value={m.code}>{m.medicine_name} ({m.code})</option>
+            ))}
+          </select>
+          <div className="grid grid-cols-2 gap-2">
+            <input placeholder="Batch No" className="rounded border p-2"
+              value={inwardForm.batch_no} onChange={(e) => setInwardForm({ ...inwardForm, batch_no: e.target.value })} />
+            <input type="date" title="Expiry Date" className="rounded border p-2"
+              value={inwardForm.expiry_date} onChange={(e) => setInwardForm({ ...inwardForm, expiry_date: e.target.value })} />
+          </div>
+          <div className="grid grid-cols-3 gap-2">
+            <input required type="number" step="0.01" placeholder="Qty +" className="rounded border p-2"
+              value={inwardForm.quantity} onChange={(e) => setInwardForm({ ...inwardForm, quantity: e.target.value })} />
+            <input type="number" step="0.01" placeholder="Unit Cost" className="rounded border p-2"
+              value={inwardForm.unit_cost} onChange={(e) => setInwardForm({ ...inwardForm, unit_cost: e.target.value })} />
+            <input placeholder="Supplier" className="rounded border p-2"
+              value={inwardForm.supplier} onChange={(e) => setInwardForm({ ...inwardForm, supplier: e.target.value })} />
+          </div>
+          <button type="submit" className="w-full rounded bg-slate-800 py-2 font-medium text-white hover:bg-slate-900">
+            Add Stock Inward
+          </button>
+        </form>
+
+        <form onSubmit={addStockAdjustment} className="space-y-3 rounded-xl border bg-white p-5 shadow-sm text-sm">
+          <h2 className="text-base font-bold text-emerald-950">3. Stock Adjustment (+/-)</h2>
+          <select required className="w-full rounded border bg-white p-2"
+            value={adjForm.medicine_code} onChange={(e) => setAdjForm({ ...adjForm, medicine_code: e.target.value })}>
+            <option value="">-- Select Medicine --</option>
+            {medicines.map((m) => (
+              <option key={m.code} value={m.code}>{m.medicine_name} ({m.code})</option>
+            ))}
+          </select>
+          <div className="grid grid-cols-2 gap-2">
+            <input required type="number" step="0.01" placeholder="Signed Qty (-5 or +10)" className="rounded border p-2"
+              value={adjForm.signed_quantity} onChange={(e) => setAdjForm({ ...adjForm, signed_quantity: e.target.value })} />
+            <input placeholder="Batch No" className="rounded border p-2"
+              value={adjForm.batch_no} onChange={(e) => setAdjForm({ ...adjForm, batch_no: e.target.value })} />
+          </div>
+          <input required placeholder="Reason (Expired, Damaged, Opening Stock...)" className="w-full rounded border p-2"
+            value={adjForm.reason} onChange={(e) => setAdjForm({ ...adjForm, reason: e.target.value })} />
+          <button type="submit" className="w-full rounded bg-amber-700 py-2 font-medium text-white hover:bg-amber-800">
+            Record Adjustment
+          </button>
+        </form>
+      </div>
+
+      <section className="rounded-xl border bg-white p-5 shadow-sm">
+        <h2 className="mb-3 text-lg font-bold text-emerald-950">Live Medicine Inventory ({medicines.length})</h2>
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-sm">
+            <thead className="border-b text-xs uppercase text-slate-500">
+              <tr>
+                <th className="py-2">Code</th>
+                <th>Medicine Name</th>
+                <th>Unit</th>
+                <th>Selling Price</th>
+                <th>Threshold</th>
+                <th>Live Balance</th>
+                <th>Alert</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y">
+              {medicines.map((m) => (
+                <tr key={m.code}>
+                  <td className="py-2 font-mono font-semibold">{m.code}</td>
+                  <td className="font-medium">{m.medicine_name}</td>
+                  <td>{m.unit}</td>
+                  <td>₹{m.selling_price}</td>
+                  <td>{m.low_stock_threshold}</td>
+                  <td className="font-bold">{m.balance}</td>
+                  <td>
+                    <span className={`rounded px-2 py-0.5 text-xs font-bold ${
+                      m.alert_status === 'OK'
+                        ? 'bg-emerald-100 text-emerald-800'
+                        : m.alert_status === 'LOW'
+                        ? 'bg-amber-100 text-amber-800'
+                        : 'bg-red-100 text-red-800'
+                    }`}>
+                      {m.alert_status}
+                    </span>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+  );
+}
