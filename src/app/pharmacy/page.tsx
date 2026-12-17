@@ -1,10 +1,13 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { supabase } from '@/lib/supabase';
 
 export default function PharmacyPage() {
   const [medicines, setMedicines] = useState<any[]>([]);
+  const [editingCode, setEditingCode] = useState<string | null>(null);
+  const medFormRef = useRef<HTMLFormElement | null>(null);
+
   const [medForm, setMedForm] = useState({
     code: '',
     medicine_name: '',
@@ -26,6 +29,7 @@ export default function PharmacyPage() {
     const today = new Date().toISOString().split('T')[0];
     setInwardForm((prev) => (prev.inward_date ? prev : { ...prev, inward_date: today }));
   }, []);
+
   const [adjForm, setAdjForm] = useState({
     adj_date: '',
     medicine_code: '',
@@ -48,19 +52,49 @@ export default function PharmacyPage() {
     if (data) setMedicines(data);
   }
 
+  function startEditMedicine(med: any) {
+    setEditingCode(med.code);
+    setMedForm({
+      code: med.code ?? '',
+      medicine_name: med.medicine_name ?? '',
+      unit: med.unit ?? 'Nos',
+      selling_price:
+        med.selling_price !== undefined && med.selling_price !== null
+          ? String(med.selling_price)
+          : '',
+      low_stock_threshold:
+        med.low_stock_threshold !== undefined && med.low_stock_threshold !== null
+          ? String(med.low_stock_threshold)
+          : '10',
+    });
+    medFormRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  function cancelEditMedicine() {
+    setEditingCode(null);
+    setMedForm({
+      code: '',
+      medicine_name: '',
+      unit: 'Nos',
+      selling_price: '',
+      low_stock_threshold: '10',
+    });
+  }
+
   async function addMedicine(e: React.FormEvent) {
     e.preventDefault();
     const { error } = await supabase.from('medicines').upsert([
       {
-        code: medForm.code.trim().toUpperCase(),
+        code: (editingCode ?? medForm.code).trim().toUpperCase(),
         medicine_name: medForm.medicine_name.trim(),
-        unit: medForm.unit,
+        unit: medForm.unit.trim() || 'Nos',
         selling_price: Number(medForm.selling_price || 0),
         low_stock_threshold: Number(medForm.low_stock_threshold || 10),
       },
     ]);
     if (error) alert(error.message);
     else {
+      setEditingCode(null);
       setMedForm({ code: '', medicine_name: '', unit: 'Nos', selling_price: '', low_stock_threshold: '10' });
       loadData();
     }
@@ -107,24 +141,72 @@ export default function PharmacyPage() {
   return (
     <main className="mx-auto max-w-7xl space-y-6 p-6">
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-        <form onSubmit={addMedicine} className="space-y-3 rounded-xl border bg-white p-5 shadow-sm text-sm">
-          <h2 className="text-base font-bold text-emerald-950">1. Add / Update Medicine Master</h2>
-          <div className="grid grid-cols-2 gap-2">
-            <input required placeholder="Code (e.g. MED01)" className="rounded border p-2"
-              value={medForm.code} onChange={(e) => setMedForm({ ...medForm, code: e.target.value })} />
-            <input required placeholder="Unit (Tab, Bottle, gm)" className="rounded border p-2"
-              value={medForm.unit} onChange={(e) => setMedForm({ ...medForm, unit: e.target.value })} />
+        <form
+          ref={medFormRef}
+          onSubmit={addMedicine}
+          className="space-y-3 rounded-xl border bg-white p-5 shadow-sm text-sm"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-base font-bold text-emerald-950">
+              {editingCode ? `1. Edit Medicine (${editingCode})` : '1. Add / Update Medicine Master'}
+            </h2>
+            {editingCode && (
+              <button
+                type="button"
+                onClick={cancelEditMedicine}
+                className="rounded border border-slate-300 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
+              >
+                Cancel
+              </button>
+            )}
           </div>
-          <input required placeholder="Medicine Name" className="w-full rounded border p-2"
-            value={medForm.medicine_name} onChange={(e) => setMedForm({ ...medForm, medicine_name: e.target.value })} />
           <div className="grid grid-cols-2 gap-2">
-            <input required type="number" step="0.01" placeholder="Selling Price (₹)" className="rounded border p-2"
-              value={medForm.selling_price} onChange={(e) => setMedForm({ ...medForm, selling_price: e.target.value })} />
-            <input type="number" placeholder="Low Stock Alert" className="rounded border p-2"
-              value={medForm.low_stock_threshold} onChange={(e) => setMedForm({ ...medForm, low_stock_threshold: e.target.value })} />
+            <input
+              required
+              disabled={Boolean(editingCode)}
+              placeholder="Code (e.g. MED01)"
+              className="rounded border p-2 disabled:bg-slate-100 disabled:text-slate-500"
+              value={medForm.code}
+              onChange={(e) => setMedForm({ ...medForm, code: e.target.value })}
+            />
+            <input
+              required
+              placeholder="Unit (Tab, Bottle, gm)"
+              className="rounded border p-2"
+              value={medForm.unit}
+              onChange={(e) => setMedForm({ ...medForm, unit: e.target.value })}
+            />
           </div>
-          <button type="submit" className="w-full rounded bg-emerald-700 py-2 font-medium text-white hover:bg-emerald-800">
-            Save Medicine
+          <input
+            required
+            placeholder="Medicine Name"
+            className="w-full rounded border p-2"
+            value={medForm.medicine_name}
+            onChange={(e) => setMedForm({ ...medForm, medicine_name: e.target.value })}
+          />
+          <div className="grid grid-cols-2 gap-2">
+            <input
+              required
+              type="number"
+              step="0.01"
+              placeholder="Selling Price (₹)"
+              className="rounded border p-2"
+              value={medForm.selling_price}
+              onChange={(e) => setMedForm({ ...medForm, selling_price: e.target.value })}
+            />
+            <input
+              type="number"
+              placeholder="Low Stock Alert"
+              className="rounded border p-2"
+              value={medForm.low_stock_threshold}
+              onChange={(e) => setMedForm({ ...medForm, low_stock_threshold: e.target.value })}
+            />
+          </div>
+          <button
+            type="submit"
+            className="w-full rounded bg-emerald-700 py-2 font-medium text-white hover:bg-emerald-800"
+          >
+            {editingCode ? 'Update Medicine' : 'Save Medicine'}
           </button>
         </form>
 
@@ -192,11 +274,12 @@ export default function PharmacyPage() {
                 <th>Threshold</th>
                 <th>Live Balance</th>
                 <th>Alert</th>
+                <th className="text-right">Action</th>
               </tr>
             </thead>
             <tbody className="divide-y">
               {medicines.map((m) => (
-                <tr key={m.code}>
+                <tr key={m.code} className={editingCode === m.code ? 'bg-emerald-50/60' : undefined}>
                   <td className="py-2 font-mono font-semibold">{m.code}</td>
                   <td className="font-medium">{m.medicine_name}</td>
                   <td>{m.unit}</td>
@@ -213,6 +296,15 @@ export default function PharmacyPage() {
                     }`}>
                       {m.alert_status}
                     </span>
+                  </td>
+                  <td className="text-right">
+                    <button
+                      type="button"
+                      onClick={() => startEditMedicine(m)}
+                      className="rounded border border-emerald-700 px-2.5 py-1 text-xs font-medium text-emerald-800 hover:bg-emerald-700 hover:text-white"
+                    >
+                      Edit
+                    </button>
                   </td>
                 </tr>
               ))}
