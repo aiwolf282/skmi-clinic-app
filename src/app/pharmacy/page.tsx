@@ -1,9 +1,27 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { Suspense, useEffect, useRef, useState } from 'react';
+import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
 import { supabase } from '@/lib/supabase';
 
-export default function PharmacyPage() {
+const BRANCH_LABELS: Record<string, string> = {
+  nagercoil: 'SREEKUMAR MARUTHUVA ILLAM — NAGERCOIL',
+  tenkasi: 'SREEKUMAR MARUTHUVA ILLAM — TENKASI',
+};
+
+function normalizeBranch(raw: string | null): string {
+  const value = (raw || 'nagercoil').trim().toLowerCase();
+  return value || 'nagercoil';
+}
+
+function PharmacyContent() {
+  const searchParams = useSearchParams();
+  const branch = normalizeBranch(searchParams.get('branch'));
+  const branchLabel =
+    BRANCH_LABELS[branch] || `SREEKUMAR MARUTHUVA ILLAM — ${branch.toUpperCase()}`;
+  const otherBranch = branch === 'nagercoil' ? 'tenkasi' : 'nagercoil';
+
   const [medicines, setMedicines] = useState<any[]>([]);
   const [editingCode, setEditingCode] = useState<string | null>(null);
   const medFormRef = useRef<HTMLFormElement | null>(null);
@@ -24,12 +42,6 @@ export default function PharmacyPage() {
     quantity: '',
     unit_cost: '',
   });
-
-  useEffect(() => {
-    const today = new Date().toISOString().split('T')[0];
-    setInwardForm((prev) => (prev.inward_date ? prev : { ...prev, inward_date: today }));
-  }, []);
-
   const [adjForm, setAdjForm] = useState({
     adj_date: '',
     medicine_code: '',
@@ -40,16 +52,34 @@ export default function PharmacyPage() {
 
   useEffect(() => {
     const today = new Date().toISOString().split('T')[0];
+    setInwardForm((prev) => (prev.inward_date ? prev : { ...prev, inward_date: today }));
     setAdjForm((prev) => (prev.adj_date ? prev : { ...prev, adj_date: today }));
   }, []);
 
   useEffect(() => {
-    loadData();
-  }, []);
+    setEditingCode(null);
+    setMedForm({
+      code: '',
+      medicine_name: '',
+      unit: 'Nos',
+      selling_price: '',
+      low_stock_threshold: '10',
+    });
+    loadData(branch);
+  }, [branch]);
 
-  async function loadData() {
-    const { data } = await supabase.from('medicines').select('*').order('medicine_name');
-    if (data) setMedicines(data);
+  async function loadData(activeBranch: string) {
+    const { data, error } = await supabase
+      .from('medicines')
+      .select('*')
+      .eq('branch', activeBranch)
+      .order('medicine_name');
+
+    if (error) {
+      alert(error.message);
+      return;
+    }
+    setMedicines(data ?? []);
   }
 
   function startEditMedicine(med: any) {
@@ -83,20 +113,33 @@ export default function PharmacyPage() {
 
   async function addMedicine(e: React.FormEvent) {
     e.preventDefault();
-    const { error } = await supabase.from('medicines').upsert([
-      {
-        code: (editingCode ?? medForm.code).trim().toUpperCase(),
-        medicine_name: medForm.medicine_name.trim(),
-        unit: medForm.unit.trim() || 'Nos',
-        selling_price: Number(medForm.selling_price || 0),
-        low_stock_threshold: Number(medForm.low_stock_threshold || 10),
-      },
-    ]);
+    const code = (editingCode ?? medForm.code).trim().toUpperCase();
+
+    const { error } = await supabase.from('medicines').upsert(
+      [
+        {
+          branch,
+          code,
+          medicine_name: medForm.medicine_name.trim(),
+          unit: medForm.unit.trim() || 'Nos',
+          selling_price: Number(medForm.selling_price || 0),
+          low_stock_threshold: Number(medForm.low_stock_threshold || 10),
+        },
+      ],
+      { onConflict: 'branch,code' }
+    );
+
     if (error) alert(error.message);
     else {
       setEditingCode(null);
-      setMedForm({ code: '', medicine_name: '', unit: 'Nos', selling_price: '', low_stock_threshold: '10' });
-      loadData();
+      setMedForm({
+        code: '',
+        medicine_name: '',
+        unit: 'Nos',
+        selling_price: '',
+        low_stock_threshold: '10',
+      });
+      loadData(branch);
     }
   }
 
@@ -105,18 +148,25 @@ export default function PharmacyPage() {
     const { error } = await supabase.from('stock_inward').insert([
       {
         ...inwardForm,
+        branch,
         expiry_date: inwardForm.expiry_date || null,
         quantity: Number(inwardForm.quantity),
         unit_cost: Number(inwardForm.unit_cost || 0),
       },
     ]);
+
     if (error) alert(error.message);
     else {
       setInwardForm({
         inward_date: new Date().toISOString().split('T')[0],
-        medicine_code: '', batch_no: '', expiry_date: '', supplier: '', quantity: '', unit_cost: '',
+        medicine_code: '',
+        batch_no: '',
+        expiry_date: '',
+        supplier: '',
+        quantity: '',
+        unit_cost: '',
       });
-      loadData();
+      loadData(branch);
     }
   }
 
@@ -125,26 +175,46 @@ export default function PharmacyPage() {
     const { error } = await supabase.from('stock_adjustments').insert([
       {
         ...adjForm,
+        branch,
         signed_quantity: Number(adjForm.signed_quantity),
       },
     ]);
+
     if (error) alert(error.message);
     else {
       setAdjForm({
         adj_date: new Date().toISOString().split('T')[0],
-        medicine_code: '', signed_quantity: '', reason: '', batch_no: '',
+        medicine_code: '',
+        signed_quantity: '',
+        reason: '',
+        batch_no: '',
       });
-      loadData();
+      loadData(branch);
     }
   }
 
   return (
     <main className="mx-auto max-w-7xl space-y-6 p-6">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-white px-5 py-3 shadow-sm">
+        <div>
+          <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+            Active Branch
+          </p>
+          <p className="text-sm font-bold text-emerald-950">{branchLabel}</p>
+        </div>
+        <Link
+          href={`/pharmacy?branch=${otherBranch}`}
+          className="rounded-lg border border-emerald-700 px-3 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-700 hover:text-white"
+        >
+          ← Switch to {otherBranch.charAt(0).toUpperCase() + otherBranch.slice(1)}
+        </Link>
+      </div>
+
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
         <form
           ref={medFormRef}
           onSubmit={addMedicine}
-          className="space-y-3 rounded-xl border bg-white p-5 shadow-sm text-sm"
+          className="space-y-3 rounded-xl border bg-white p-5 text-sm shadow-sm"
         >
           <div className="flex items-center justify-between gap-2">
             <h2 className="text-base font-bold text-emerald-950">
@@ -210,51 +280,105 @@ export default function PharmacyPage() {
           </button>
         </form>
 
-        <form onSubmit={addStockInward} className="space-y-3 rounded-xl border bg-white p-5 shadow-sm text-sm">
+        <form onSubmit={addStockInward} className="space-y-3 rounded-xl border bg-white p-5 text-sm shadow-sm">
           <h2 className="text-base font-bold text-emerald-950">2. Stock Inward (Purchase)</h2>
-          <select required className="w-full rounded border bg-white p-2"
-            value={inwardForm.medicine_code} onChange={(e) => setInwardForm({ ...inwardForm, medicine_code: e.target.value })}>
+          <select
+            required
+            className="w-full rounded border bg-white p-2"
+            value={inwardForm.medicine_code}
+            onChange={(e) => setInwardForm({ ...inwardForm, medicine_code: e.target.value })}
+          >
             <option value="">-- Select Medicine --</option>
             {medicines.map((m) => (
-              <option key={m.code} value={m.code}>{m.medicine_name} ({m.code})</option>
+              <option key={m.code} value={m.code}>
+                {m.medicine_name} ({m.code})
+              </option>
             ))}
           </select>
           <div className="grid grid-cols-2 gap-2">
-            <input placeholder="Batch No" className="rounded border p-2"
-              value={inwardForm.batch_no} onChange={(e) => setInwardForm({ ...inwardForm, batch_no: e.target.value })} />
-            <input type="date" title="Expiry Date" className="rounded border p-2"
-              value={inwardForm.expiry_date} onChange={(e) => setInwardForm({ ...inwardForm, expiry_date: e.target.value })} />
+            <input
+              placeholder="Batch No"
+              className="rounded border p-2"
+              value={inwardForm.batch_no}
+              onChange={(e) => setInwardForm({ ...inwardForm, batch_no: e.target.value })}
+            />
+            <input
+              type="date"
+              title="Expiry Date"
+              className="rounded border p-2"
+              value={inwardForm.expiry_date}
+              onChange={(e) => setInwardForm({ ...inwardForm, expiry_date: e.target.value })}
+            />
           </div>
           <div className="grid grid-cols-3 gap-2">
-            <input required type="number" step="0.01" placeholder="Qty +" className="rounded border p-2"
-              value={inwardForm.quantity} onChange={(e) => setInwardForm({ ...inwardForm, quantity: e.target.value })} />
-            <input type="number" step="0.01" placeholder="Unit Cost" className="rounded border p-2"
-              value={inwardForm.unit_cost} onChange={(e) => setInwardForm({ ...inwardForm, unit_cost: e.target.value })} />
-            <input placeholder="Supplier" className="rounded border p-2"
-              value={inwardForm.supplier} onChange={(e) => setInwardForm({ ...inwardForm, supplier: e.target.value })} />
+            <input
+              required
+              type="number"
+              step="0.01"
+              placeholder="Qty +"
+              className="rounded border p-2"
+              value={inwardForm.quantity}
+              onChange={(e) => setInwardForm({ ...inwardForm, quantity: e.target.value })}
+            />
+            <input
+              type="number"
+              step="0.01"
+              placeholder="Unit Cost"
+              className="rounded border p-2"
+              value={inwardForm.unit_cost}
+              onChange={(e) => setInwardForm({ ...inwardForm, unit_cost: e.target.value })}
+            />
+            <input
+              placeholder="Supplier"
+              className="rounded border p-2"
+              value={inwardForm.supplier}
+              onChange={(e) => setInwardForm({ ...inwardForm, supplier: e.target.value })}
+            />
           </div>
           <button type="submit" className="w-full rounded bg-slate-800 py-2 font-medium text-white hover:bg-slate-900">
             Add Stock Inward
           </button>
         </form>
 
-        <form onSubmit={addStockAdjustment} className="space-y-3 rounded-xl border bg-white p-5 shadow-sm text-sm">
+        <form onSubmit={addStockAdjustment} className="space-y-3 rounded-xl border bg-white p-5 text-sm shadow-sm">
           <h2 className="text-base font-bold text-emerald-950">3. Stock Adjustment (+/-)</h2>
-          <select required className="w-full rounded border bg-white p-2"
-            value={adjForm.medicine_code} onChange={(e) => setAdjForm({ ...adjForm, medicine_code: e.target.value })}>
+          <select
+            required
+            className="w-full rounded border bg-white p-2"
+            value={adjForm.medicine_code}
+            onChange={(e) => setAdjForm({ ...adjForm, medicine_code: e.target.value })}
+          >
             <option value="">-- Select Medicine --</option>
             {medicines.map((m) => (
-              <option key={m.code} value={m.code}>{m.medicine_name} ({m.code})</option>
+              <option key={m.code} value={m.code}>
+                {m.medicine_name} ({m.code})
+              </option>
             ))}
           </select>
           <div className="grid grid-cols-2 gap-2">
-            <input required type="number" step="0.01" placeholder="Signed Qty (-5 or +10)" className="rounded border p-2"
-              value={adjForm.signed_quantity} onChange={(e) => setAdjForm({ ...adjForm, signed_quantity: e.target.value })} />
-            <input placeholder="Batch No" className="rounded border p-2"
-              value={adjForm.batch_no} onChange={(e) => setAdjForm({ ...adjForm, batch_no: e.target.value })} />
+            <input
+              required
+              type="number"
+              step="0.01"
+              placeholder="Signed Qty (-5 or +10)"
+              className="rounded border p-2"
+              value={adjForm.signed_quantity}
+              onChange={(e) => setAdjForm({ ...adjForm, signed_quantity: e.target.value })}
+            />
+            <input
+              placeholder="Batch No"
+              className="rounded border p-2"
+              value={adjForm.batch_no}
+              onChange={(e) => setAdjForm({ ...adjForm, batch_no: e.target.value })}
+            />
           </div>
-          <input required placeholder="Reason (Expired, Damaged, Opening Stock...)" className="w-full rounded border p-2"
-            value={adjForm.reason} onChange={(e) => setAdjForm({ ...adjForm, reason: e.target.value })} />
+          <input
+            required
+            placeholder="Reason (Expired, Damaged, Opening Stock...)"
+            className="w-full rounded border p-2"
+            value={adjForm.reason}
+            onChange={(e) => setAdjForm({ ...adjForm, reason: e.target.value })}
+          />
           <button type="submit" className="w-full rounded bg-amber-700 py-2 font-medium text-white hover:bg-amber-800">
             Record Adjustment
           </button>
@@ -262,7 +386,9 @@ export default function PharmacyPage() {
       </div>
 
       <section className="rounded-xl border bg-white p-5 shadow-sm">
-        <h2 className="mb-3 text-lg font-bold text-emerald-950">Live Medicine Inventory ({medicines.length})</h2>
+        <h2 className="mb-3 text-lg font-bold text-emerald-950">
+          Live Medicine Inventory ({medicines.length})
+        </h2>
         <div className="overflow-x-auto">
           <table className="w-full text-left text-sm">
             <thead className="border-b text-xs uppercase text-slate-500">
@@ -279,7 +405,7 @@ export default function PharmacyPage() {
             </thead>
             <tbody className="divide-y">
               {medicines.map((m) => (
-                <tr key={m.code} className={editingCode === m.code ? 'bg-emerald-50/60' : undefined}>
+                <tr key={`${m.branch}-${m.code}`} className={editingCode === m.code ? 'bg-emerald-50/60' : undefined}>
                   <td className="py-2 font-mono font-semibold">{m.code}</td>
                   <td className="font-medium">{m.medicine_name}</td>
                   <td>{m.unit}</td>
@@ -287,13 +413,15 @@ export default function PharmacyPage() {
                   <td>{m.low_stock_threshold}</td>
                   <td className="font-bold">{m.balance}</td>
                   <td>
-                    <span className={`rounded px-2 py-0.5 text-xs font-bold ${
-                      m.alert_status === 'OK'
-                        ? 'bg-emerald-100 text-emerald-800'
-                        : m.alert_status === 'LOW'
-                        ? 'bg-amber-100 text-amber-800'
-                        : 'bg-red-100 text-red-800'
-                    }`}>
+                    <span
+                      className={`rounded px-2 py-0.5 text-xs font-bold ${
+                        m.alert_status === 'OK'
+                          ? 'bg-emerald-100 text-emerald-800'
+                          : m.alert_status === 'LOW'
+                          ? 'bg-amber-100 text-amber-800'
+                          : 'bg-red-100 text-red-800'
+                      }`}
+                    >
                       {m.alert_status}
                     </span>
                   </td>
@@ -313,5 +441,13 @@ export default function PharmacyPage() {
         </div>
       </section>
     </main>
+  );
+}
+
+export default function PharmacyPage() {
+  return (
+    <Suspense fallback={<main className="mx-auto max-w-7xl p-6 text-sm text-slate-500">Loading pharmacy...</main>}>
+      <PharmacyContent />
+    </Suspense>
   );
 }

@@ -1,149 +1,404 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { Suspense, useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
 import { supabase } from '@/lib/supabase';
 
-export default function AccountsPage() {
-  const [startDate, setStartDate] = useState('');
-  const [endDate, setEndDate] = useState('');
-  const [summary, setSummary] = useState({ bill_receipts: 0, other_income: 0, expenses: 0, net_cash_flow: 0 });
+const BRANCH_LABELS: Record<string, string> = {
+  nagercoil: 'SREEKUMAR MARUTHUVA ILLAM — NAGERCOIL',
+  tenkasi: 'SREEKUMAR MARUTHUVA ILLAM — TENKASI',
+};
+
+function normalizeBranch(raw: string | null): string {
+  const value = (raw || 'nagercoil').trim().toLowerCase();
+  return value || 'nagercoil';
+}
+
+function AccountsContent() {
+  const searchParams = useSearchParams();
+  const branch = normalizeBranch(searchParams.get('branch'));
+  const branchLabel =
+    BRANCH_LABELS[branch] || `SREEKUMAR MARUTHUVA ILLAM — ${branch.toUpperCase()}`;
+  const otherBranch = branch === 'nagercoil' ? 'tenkasi' : 'nagercoil';
+
+  const today = new Date().toISOString().split('T')[0];
+
   const [incomes, setIncomes] = useState<any[]>([]);
   const [expenses, setExpenses] = useState<any[]>([]);
+  const [payments, setPayments] = useState<any[]>([]);
+  const [loading, setLoading] = useState(false);
 
-  const [incForm, setIncForm] = useState({ income_date: '', category: '', reference: '', payment_mode: 'Cash', amount: '' });
-  const [expForm, setExpForm] = useState({ expense_date: '', category: '', description: '', payment_mode: 'Cash', amount: '' });
+  const [incomeForm, setIncomeForm] = useState({
+    income_date: today,
+    category: 'Consultation',
+    reference: '',
+    amount: '',
+    payment_mode: 'Cash',
+  });
+
+  const [expenseForm, setExpenseForm] = useState({
+    expense_date: today,
+    category: 'Supplies',
+    description: '',
+    amount: '',
+    payment_mode: 'Cash',
+  });
 
   useEffect(() => {
-    const today = new Date().toISOString().split('T')[0];
-    const firstOfMonth = today.slice(0, 8) + '01';
-    setStartDate(firstOfMonth);
-    setEndDate(today);
-    setIncForm((prev) => ({ ...prev, income_date: today }));
-    setExpForm((prev) => ({ ...prev, expense_date: today }));
-  }, []);
+    loadLedger(branch);
+  }, [branch]);
 
-  useEffect(() => {
-    if (startDate && endDate) loadAccounts();
-  }, [startDate, endDate]);
+  async function loadLedger(activeBranch: string) {
+    setLoading(true);
+    try {
+      const [incRes, expRes, payRes] = await Promise.all([
+        supabase
+          .from('daily_income')
+          .select('*')
+          .eq('branch', activeBranch)
+          .order('income_date', { ascending: false }),
+        supabase
+          .from('daily_expenses')
+          .select('*')
+          .eq('branch', activeBranch)
+          .order('expense_date', { ascending: false }),
+        supabase
+          .from('bill_payments')
+          .select('*')
+          .eq('branch', activeBranch)
+          .order('created_at', { ascending: false }),
+      ]);
 
-  async function loadAccounts() {
-    const [sumRes, incRes, expRes] = await Promise.all([
-      supabase.rpc('get_accounts_summary', { p_start: startDate, p_end: endDate }),
-      supabase.from('daily_income').select('*').gte('income_date', startDate).lte('income_date', endDate).order('income_date', { ascending: false }),
-      supabase.from('daily_expenses').select('*').gte('expense_date', startDate).lte('expense_date', endDate).order('expense_date', { ascending: false }),
-    ]);
-    if (sumRes.data && sumRes.data[0]) setSummary(sumRes.data[0]);
-    if (incRes.data) setIncomes(incRes.data);
-    if (expRes.data) setExpenses(expRes.data);
+      if (incRes.error) throw incRes.error;
+      if (expRes.error) throw expRes.error;
+      if (payRes.error) throw payRes.error;
+
+      setIncomes(incRes.data ?? []);
+      setExpenses(expRes.data ?? []);
+      setPayments(payRes.data ?? []);
+    } catch (err: any) {
+      alert(err?.message || 'Failed to load accounts data');
+    } finally {
+      setLoading(false);
+    }
   }
 
-  async function addIncome(e: React.FormEvent) {
+  async function handleAddIncome(e: React.FormEvent) {
     e.preventDefault();
-    const today = new Date().toISOString().split('T')[0];
     const { error } = await supabase.from('daily_income').insert([
-      { ...incForm, income_date: incForm.income_date || today, amount: Number(incForm.amount) },
+      {
+        branch,
+        income_date: incomeForm.income_date,
+        category: incomeForm.category.trim(),
+        reference: incomeForm.reference.trim(),
+        amount: Number(incomeForm.amount || 0),
+        payment_mode: incomeForm.payment_mode,
+      },
     ]);
-    if (error) alert(error.message);
-    else {
-      setIncForm({ income_date: today, category: '', reference: '', payment_mode: 'Cash', amount: '' });
-      loadAccounts();
+
+    if (error) {
+      alert(error.message);
+      return;
     }
+
+    setIncomeForm({
+      income_date: today,
+      category: 'Consultation',
+      reference: '',
+      amount: '',
+      payment_mode: 'Cash',
+    });
+    loadLedger(branch);
   }
 
-  async function addExpense(e: React.FormEvent) {
+  async function handleAddExpense(e: React.FormEvent) {
     e.preventDefault();
-    const today = new Date().toISOString().split('T')[0];
     const { error } = await supabase.from('daily_expenses').insert([
-      { ...expForm, expense_date: expForm.expense_date || today, amount: Number(expForm.amount) },
+      {
+        branch,
+        expense_date: expenseForm.expense_date,
+        category: expenseForm.category.trim(),
+        description: expenseForm.description.trim(),
+        amount: Number(expenseForm.amount || 0),
+        payment_mode: expenseForm.payment_mode,
+      },
     ]);
-    if (error) alert(error.message);
-    else {
-      setExpForm({ expense_date: today, category: '', description: '', payment_mode: 'Cash', amount: '' });
-      loadAccounts();
+
+    if (error) {
+      alert(error.message);
+      return;
     }
+
+    setExpenseForm({
+      expense_date: today,
+      category: 'Supplies',
+      description: '',
+      amount: '',
+      payment_mode: 'Cash',
+    });
+    loadLedger(branch);
   }
+
+  const totals = useMemo(() => {
+    const manualIncome = incomes.reduce((sum, r) => sum + Number(r.amount || 0), 0);
+    const billPaymentsTotal = payments.reduce((sum, r) => sum + Number(r.amount || 0), 0);
+    const expenseTotal = expenses.reduce((sum, r) => sum + Number(r.amount || 0), 0);
+    const totalInflow = manualIncome + billPaymentsTotal;
+    return {
+      manualIncome,
+      billPaymentsTotal,
+      totalInflow,
+      expenseTotal,
+      netCashflow: totalInflow - expenseTotal,
+    };
+  }, [incomes, payments, expenses]);
 
   return (
     <main className="mx-auto max-w-7xl space-y-6 p-6">
-      <section className="rounded-xl border bg-white p-5 shadow-sm">
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-4">
-          <h1 className="text-xl font-bold text-emerald-950">Accounts &amp; Cash Flow Summary</h1>
-          <div className="flex items-center gap-2 text-sm">
-            <input type="date" className="rounded border p-1.5" value={startDate} onChange={(e) => setStartDate(e.target.value)} />
-            <span>to</span>
-            <input type="date" className="rounded border p-1.5" value={endDate} onChange={(e) => setEndDate(e.target.value)} />
-          </div>
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-white px-5 py-3 shadow-sm">
+        <div>
+          <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+            Active Branch
+          </p>
+          <p className="text-sm font-bold text-emerald-950">{branchLabel}</p>
         </div>
+        <Link
+          href={`/accounts?branch=${otherBranch}`}
+          className="rounded-lg border border-emerald-700 px-3 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-700 hover:text-white"
+        >
+          ← Switch to {otherBranch.charAt(0).toUpperCase() + otherBranch.slice(1)}
+        </Link>
+      </div>
 
-        <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
-          <div className="rounded-lg border bg-emerald-50 p-4">
-            <div className="text-xs font-medium text-emerald-800">Bill Receipts</div>
-            <div className="mt-1 text-2xl font-bold text-emerald-950">₹{Number(summary.bill_receipts).toFixed(2)}</div>
-          </div>
-          <div className="rounded-lg border bg-sky-50 p-4">
-            <div className="text-xs font-medium text-sky-800">Other Income (Non-Bill)</div>
-            <div className="mt-1 text-2xl font-bold text-sky-950">₹{Number(summary.other_income).toFixed(2)}</div>
-          </div>
-          <div className="rounded-lg border bg-rose-50 p-4">
-            <div className="text-xs font-medium text-rose-800">Daily Expenses</div>
-            <div className="mt-1 text-2xl font-bold text-rose-950">₹{Number(summary.expenses).toFixed(2)}</div>
-          </div>
-          <div className="rounded-lg border bg-slate-900 p-4 text-white">
-            <div className="text-xs font-medium text-slate-300">Net Cash Flow</div>
-            <div className="mt-1 text-2xl font-bold">₹{Number(summary.net_cash_flow).toFixed(2)}</div>
-          </div>
+      <section className="grid grid-cols-1 gap-4 sm:grid-cols-4">
+        <div className="rounded-xl border bg-white p-4 shadow-sm">
+          <p className="text-xs font-semibold uppercase text-slate-500">Manual Income</p>
+          <p className="mt-1 text-xl font-bold text-emerald-800">
+            ₹{totals.manualIncome.toFixed(2)}
+          </p>
+        </div>
+        <div className="rounded-xl border bg-white p-4 shadow-sm">
+          <p className="text-xs font-semibold uppercase text-slate-500">Bill Payments</p>
+          <p className="mt-1 text-xl font-bold text-emerald-700">
+            ₹{totals.billPaymentsTotal.toFixed(2)}
+          </p>
+        </div>
+        <div className="rounded-xl border bg-white p-4 shadow-sm">
+          <p className="text-xs font-semibold uppercase text-slate-500">Expenses</p>
+          <p className="mt-1 text-xl font-bold text-red-700">
+            ₹{totals.expenseTotal.toFixed(2)}
+          </p>
+        </div>
+        <div className="rounded-xl border bg-white p-4 shadow-sm">
+          <p className="text-xs font-semibold uppercase text-slate-500">Net Cashflow</p>
+          <p
+            className={`mt-1 text-xl font-bold ${
+              totals.netCashflow >= 0 ? 'text-emerald-950' : 'text-red-800'
+            }`}
+          >
+            ₹{totals.netCashflow.toFixed(2)}
+          </p>
         </div>
       </section>
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-        <section className="rounded-xl border bg-white p-5 shadow-sm space-y-4">
-          <h2 className="text-lg font-bold text-emerald-950">Daily Income (Non-Bill Only)</h2>
-          <form onSubmit={addIncome} className="grid grid-cols-2 gap-2 text-sm">
-            <input type="date" className="rounded border p-2" value={incForm.income_date} onChange={(e) => setIncForm({ ...incForm, income_date: e.target.value })} />
-            <input required placeholder="Category (e.g. Herb Sale)" className="rounded border p-2" value={incForm.category} onChange={(e) => setIncForm({ ...incForm, category: e.target.value })} />
-            <input placeholder="Reference" className="rounded border p-2" value={incForm.reference} onChange={(e) => setIncForm({ ...incForm, reference: e.target.value })} />
-            <input required type="number" step="0.01" placeholder="Amount (₹)" className="rounded border p-2" value={incForm.amount} onChange={(e) => setIncForm({ ...incForm, amount: e.target.value })} />
-            <button type="submit" className="col-span-2 rounded bg-emerald-700 py-2 font-medium text-white hover:bg-emerald-800">
-              + Add Income
-            </button>
-          </form>
-          <div className="divide-y text-sm">
-            {incomes.map((i) => (
-              <div key={i.id} className="flex justify-between py-2">
-                <div>
-                  <span className="font-medium">{i.category}</span>
-                  <span className="ml-2 text-xs text-slate-500">{i.income_date} • {i.reference}</span>
-                </div>
-                <span className="font-semibold text-emerald-700">+₹{i.amount}</span>
-              </div>
-            ))}
+        <form
+          onSubmit={handleAddIncome}
+          className="space-y-3 rounded-xl border bg-white p-5 text-sm shadow-sm"
+        >
+          <h2 className="text-base font-bold text-emerald-950">Add Daily Income</h2>
+          <div className="grid grid-cols-2 gap-2">
+            <input
+              required
+              type="date"
+              className="rounded border p-2"
+              value={incomeForm.income_date}
+              onChange={(e) => setIncomeForm({ ...incomeForm, income_date: e.target.value })}
+            />
+            <input
+              required
+              placeholder="Category"
+              className="rounded border p-2"
+              value={incomeForm.category}
+              onChange={(e) => setIncomeForm({ ...incomeForm, category: e.target.value })}
+            />
           </div>
-        </section>
+          <input
+            placeholder="Reference"
+            className="w-full rounded border p-2"
+            value={incomeForm.reference}
+            onChange={(e) => setIncomeForm({ ...incomeForm, reference: e.target.value })}
+          />
+          <div className="grid grid-cols-2 gap-2">
+            <input
+              required
+              type="number"
+              step="0.01"
+              placeholder="Amount (₹)"
+              className="rounded border p-2"
+              value={incomeForm.amount}
+              onChange={(e) => setIncomeForm({ ...incomeForm, amount: e.target.value })}
+            />
+            <select
+              className="rounded border bg-white p-2"
+              value={incomeForm.payment_mode}
+              onChange={(e) => setIncomeForm({ ...incomeForm, payment_mode: e.target.value })}
+            >
+              <option value="Cash">Cash</option>
+              <option value="UPI">UPI</option>
+              <option value="Card">Card</option>
+              <option value="Bank">Bank</option>
+            </select>
+          </div>
+          <button
+            type="submit"
+            className="w-full rounded bg-emerald-700 py-2 font-medium text-white hover:bg-emerald-800"
+          >
+            Save Income
+          </button>
+        </form>
 
-        <section className="rounded-xl border bg-white p-5 shadow-sm space-y-4">
-          <h2 className="text-lg font-bold text-emerald-950">Daily Expenses</h2>
-          <form onSubmit={addExpense} className="grid grid-cols-2 gap-2 text-sm">
-            <input type="date" className="rounded border p-2" value={expForm.expense_date} onChange={(e) => setExpForm({ ...expForm, expense_date: e.target.value })} />
-            <input required placeholder="Category (e.g. Salary, EB, Rent)" className="rounded border p-2" value={expForm.category} onChange={(e) => setExpForm({ ...expForm, category: e.target.value })} />
-            <input placeholder="Description" className="rounded border p-2" value={expForm.description} onChange={(e) => setExpForm({ ...expForm, description: e.target.value })} />
-            <input required type="number" step="0.01" placeholder="Amount (₹)" className="rounded border p-2" value={expForm.amount} onChange={(e) => setExpForm({ ...expForm, amount: e.target.value })} />
-            <button type="submit" className="col-span-2 rounded bg-rose-700 py-2 font-medium text-white hover:bg-rose-800">
-              + Add Expense
-            </button>
-          </form>
-          <div className="divide-y text-sm">
-            {expenses.map((ex) => (
-              <div key={ex.id} className="flex justify-between py-2">
-                <div>
-                  <span className="font-medium">{ex.category}</span>
-                  <span className="ml-2 text-xs text-slate-500">{ex.expense_date} • {ex.description}</span>
-                </div>
-                <span className="font-semibold text-rose-700">-₹{ex.amount}</span>
-              </div>
-            ))}
+        <form
+          onSubmit={handleAddExpense}
+          className="space-y-3 rounded-xl border bg-white p-5 text-sm shadow-sm"
+        >
+          <h2 className="text-base font-bold text-emerald-950">Add Daily Expense</h2>
+          <div className="grid grid-cols-2 gap-2">
+            <input
+              required
+              type="date"
+              className="rounded border p-2"
+              value={expenseForm.expense_date}
+              onChange={(e) => setExpenseForm({ ...expenseForm, expense_date: e.target.value })}
+            />
+            <input
+              required
+              placeholder="Category"
+              className="rounded border p-2"
+              value={expenseForm.category}
+              onChange={(e) => setExpenseForm({ ...expenseForm, category: e.target.value })}
+            />
           </div>
-        </section>
+          <input
+            placeholder="Description"
+            className="w-full rounded border p-2"
+            value={expenseForm.description}
+            onChange={(e) => setExpenseForm({ ...expenseForm, description: e.target.value })}
+          />
+          <div className="grid grid-cols-2 gap-2">
+            <input
+              required
+              type="number"
+              step="0.01"
+              placeholder="Amount (₹)"
+              className="rounded border p-2"
+              value={expenseForm.amount}
+              onChange={(e) => setExpenseForm({ ...expenseForm, amount: e.target.value })}
+            />
+            <select
+              className="rounded border bg-white p-2"
+              value={expenseForm.payment_mode}
+              onChange={(e) => setExpenseForm({ ...expenseForm, payment_mode: e.target.value })}
+            >
+              <option value="Cash">Cash</option>
+              <option value="UPI">UPI</option>
+              <option value="Card">Card</option>
+              <option value="Bank">Bank</option>
+            </select>
+          </div>
+          <button
+            type="submit"
+            className="w-full rounded bg-red-700 py-2 font-medium text-white hover:bg-red-800"
+          >
+            Save Expense
+          </button>
+        </form>
       </div>
+
+      <section className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+        <div className="rounded-xl border bg-white p-5 shadow-sm">
+          <h3 className="mb-3 text-base font-bold text-emerald-950">
+            Income Entries ({incomes.length})
+          </h3>
+          {loading ? (
+            <p className="text-sm text-slate-500">Loading...</p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-sm">
+                <thead className="border-b text-xs uppercase text-slate-500">
+                  <tr>
+                    <th className="py-2">Date</th>
+                    <th>Category</th>
+                    <th>Mode</th>
+                    <th className="text-right">Amount</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y">
+                  {incomes.map((row) => (
+                    <tr key={row.id}>
+                      <td className="py-2">{row.income_date}</td>
+                      <td>{row.category}</td>
+                      <td>{row.payment_mode}</td>
+                      <td className="text-right font-semibold text-emerald-800">
+                        ₹{Number(row.amount || 0).toFixed(2)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+
+        <div className="rounded-xl border bg-white p-5 shadow-sm">
+          <h3 className="mb-3 text-base font-bold text-emerald-950">
+            Expense Entries ({expenses.length})
+          </h3>
+          {loading ? (
+            <p className="text-sm text-slate-500">Loading...</p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-sm">
+                <thead className="border-b text-xs uppercase text-slate-500">
+                  <tr>
+                    <th className="py-2">Date</th>
+                    <th>Category</th>
+                    <th>Mode</th>
+                    <th className="text-right">Amount</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y">
+                  {expenses.map((row) => (
+                    <tr key={row.id}>
+                      <td className="py-2">{row.expense_date}</td>
+                      <td>{row.category}</td>
+                      <td>{row.payment_mode}</td>
+                      <td className="text-right font-semibold text-red-700">
+                        ₹{Number(row.amount || 0).toFixed(2)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      </section>
     </main>
+  );
+}
+
+export default function AccountsPage() {
+  return (
+    <Suspense
+      fallback={
+        <main className="mx-auto max-w-7xl p-6 text-sm text-slate-500">
+          Loading accounts...
+        </main>
+      }
+    >
+      <AccountsContent />
+    </Suspense>
   );
 }
