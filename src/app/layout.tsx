@@ -23,6 +23,7 @@ function TopBanner() {
         >
           SREEKUMAR MARUTHUVA ILLAM
         </Link>
+        <a href="https://clinic-queue-app-kappa.vercel.app" target="_blank" rel="noopener noreferrer" className="rounded-lg border border-emerald-700 px-3 py-1.5 text-sm font-semibold text-emerald-800 hover:bg-emerald-700 hover:text-white">Queue ↗</a>
 
         {!isHome && (
           <nav className="flex flex-wrap items-center gap-2 text-xs font-medium sm:gap-4 sm:text-sm">
@@ -30,7 +31,7 @@ function TopBanner() {
               href={`/reception${branchQuery}`}
               className="rounded px-2.5 py-1.5 text-emerald-100 hover:bg-emerald-900 hover:text-white"
             >
-              Reception &amp; Queue
+              Reception
             </Link>
             <Link
               href={`/consultations${branchQuery}`}

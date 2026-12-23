@@ -5,6 +5,21 @@ import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { supabase } from '@/lib/supabase';
 
+interface LedgerRow {
+  id: string;
+  branch?: string | null;
+  income_date?: string | null;
+  expense_date?: string | null;
+  payment_date?: string | null;
+  category?: string | null;
+  reference?: string | null;
+  description?: string | null;
+  notes?: string | null;
+  payment_mode?: string | null;
+  amount?: number | string | null;
+  created_at?: string | null;
+}
+
 const BRANCH_LABELS: Record<string, string> = {
   nagercoil: 'SREEKUMAR MARUTHUVA ILLAM — NAGERCOIL',
   tenkasi: 'SREEKUMAR MARUTHUVA ILLAM — TENKASI',
@@ -15,41 +30,37 @@ function normalizeBranch(raw: string | null): string {
   return value || 'nagercoil';
 }
 
-function AccountsContent() {
-  const searchParams = useSearchParams();
-  const branch = normalizeBranch(searchParams.get('branch'));
+function getTodayIsoDate(): string {
+  return new Date().toISOString().split('T')[0];
+}
+
+function AccountsContent({ branch }: { branch: string }) {
   const branchLabel =
     BRANCH_LABELS[branch] || `SREEKUMAR MARUTHUVA ILLAM — ${branch.toUpperCase()}`;
   const otherBranch = branch === 'nagercoil' ? 'tenkasi' : 'nagercoil';
 
-  const today = new Date().toISOString().split('T')[0];
-
-  const [incomes, setIncomes] = useState<any[]>([]);
-  const [expenses, setExpenses] = useState<any[]>([]);
-  const [payments, setPayments] = useState<any[]>([]);
+  const [incomes, setIncomes] = useState<LedgerRow[]>([]);
+  const [expenses, setExpenses] = useState<LedgerRow[]>([]);
+  const [payments, setPayments] = useState<LedgerRow[]>([]);
   const [loading, setLoading] = useState(false);
 
-  const [incomeForm, setIncomeForm] = useState({
-    income_date: today,
+  const [incomeForm, setIncomeForm] = useState(() => ({
+    income_date: getTodayIsoDate(),
     category: 'Consultation',
     reference: '',
     amount: '',
     payment_mode: 'Cash',
-  });
+  }));
 
-  const [expenseForm, setExpenseForm] = useState({
-    expense_date: today,
+  const [expenseForm, setExpenseForm] = useState(() => ({
+    expense_date: getTodayIsoDate(),
     category: 'Supplies',
     description: '',
     amount: '',
     payment_mode: 'Cash',
-  });
+  }));
 
-  useEffect(() => {
-    loadLedger(branch);
-  }, [branch]);
-
-  async function loadLedger(activeBranch: string) {
+  async function loadLedger(activeBranch: string, isCancelled?: () => boolean) {
     setLoading(true);
     try {
       const [incRes, expRes, payRes] = await Promise.all([
@@ -74,17 +85,28 @@ function AccountsContent() {
       if (expRes.error) throw expRes.error;
       if (payRes.error) throw payRes.error;
 
-      setIncomes(incRes.data ?? []);
-      setExpenses(expRes.data ?? []);
-      setPayments(payRes.data ?? []);
-    } catch (err: any) {
-      alert(err?.message || 'Failed to load accounts data');
+      if (isCancelled?.()) return;
+      setIncomes((incRes.data as LedgerRow[] | null) ?? []);
+      setExpenses((expRes.data as LedgerRow[] | null) ?? []);
+      setPayments((payRes.data as LedgerRow[] | null) ?? []);
+    } catch (err: unknown) {
+      if (isCancelled?.()) return;
+      const message = err instanceof Error ? err.message : 'Failed to load accounts data';
+      alert(message);
     } finally {
-      setLoading(false);
+      if (!isCancelled?.()) setLoading(false);
     }
   }
 
-  async function handleAddIncome(e: React.FormEvent) {
+  useEffect(() => {
+    let cancelled = false;
+    void loadLedger(branch, () => cancelled);
+    return () => {
+      cancelled = true;
+    };
+  }, [branch]);
+
+  async function handleAddIncome(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const { error } = await supabase.from('daily_income').insert([
       {
@@ -103,16 +125,16 @@ function AccountsContent() {
     }
 
     setIncomeForm({
-      income_date: today,
+      income_date: getTodayIsoDate(),
       category: 'Consultation',
       reference: '',
       amount: '',
       payment_mode: 'Cash',
     });
-    loadLedger(branch);
+    await loadLedger(branch);
   }
 
-  async function handleAddExpense(e: React.FormEvent) {
+  async function handleAddExpense(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const { error } = await supabase.from('daily_expenses').insert([
       {
@@ -131,13 +153,13 @@ function AccountsContent() {
     }
 
     setExpenseForm({
-      expense_date: today,
+      expense_date: getTodayIsoDate(),
       category: 'Supplies',
       description: '',
       amount: '',
       payment_mode: 'Cash',
     });
-    loadLedger(branch);
+    await loadLedger(branch);
   }
 
   const totals = useMemo(() => {
@@ -389,6 +411,12 @@ function AccountsContent() {
   );
 }
 
+function AccountsBranchWrapper() {
+  const searchParams = useSearchParams();
+  const branch = normalizeBranch(searchParams.get('branch'));
+  return <AccountsContent key={branch} branch={branch} />;
+}
+
 export default function AccountsPage() {
   return (
     <Suspense
@@ -398,7 +426,7 @@ export default function AccountsPage() {
         </main>
       }
     >
-      <AccountsContent />
+      <AccountsBranchWrapper />
     </Suspense>
   );
 }

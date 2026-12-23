@@ -343,51 +343,55 @@ function ReceptionContent() {
         </Link>
       </div>
 
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
+      <div className="space-y-6">
         <section className="rounded-xl border bg-white p-5 shadow-sm">
           <h2 className="mb-4 text-lg font-bold text-emerald-950">
             New Walk-In / Register
           </h2>
 
           <form onSubmit={handleSavePatient} className="space-y-3 text-sm">
-            <input
-              required
-              placeholder="REG.NO (e.g., 1420)*"
-              className="w-full rounded border p-2"
-              value={form.reg_no}
-              onChange={(e) => setForm({ ...form, reg_no: e.target.value })}
-            />
-            <input
-              required
-              placeholder="Patient Name*"
-              className="w-full rounded border p-2"
-              value={form.patient_name}
-              onChange={(e) =>
-                setForm({ ...form, patient_name: e.target.value })
-              }
-            />
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-12">
               <input
-                placeholder="Age / Gender (e.g. 48/F)"
-                className="rounded border p-2"
-                value={form.age_gender}
-                onChange={(e) =>
-                  setForm({ ...form, age_gender: e.target.value })
-                }
+                required
+                placeholder="REG.NO (e.g., 1420)*"
+                className="w-full rounded border p-2 sm:col-span-3"
+                value={form.reg_no}
+                onChange={(e) => setForm({ ...form, reg_no: e.target.value })}
               />
               <input
+                required
+                placeholder="Patient Name*"
+                className="w-full rounded border p-2 sm:col-span-9"
+                value={form.patient_name}
+                onChange={(e) =>
+                  setForm({ ...form, patient_name: e.target.value })
+                }
+              />
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <input
+                placeholder="Age / Gender (e.g., 45/M)"
+                className="w-full rounded border p-2"
+                value={form.age_gender}
+                onChange={(e) => setForm({ ...form, age_gender: e.target.value })}
+              />
+              <input
+                type="tel"
                 placeholder="Phone"
-                className="rounded border p-2"
-                value={form.phone}
+                className="w-full rounded border p-2"
+                value={form.phone ?? ""}
                 onChange={(e) => setForm({ ...form, phone: e.target.value })}
               />
             </div>
+
             <input
               placeholder="Address"
               className="w-full rounded border p-2"
               value={form.address}
               onChange={(e) => setForm({ ...form, address: e.target.value })}
             />
+
             <input
               placeholder="Notes (optional)"
               className="w-full rounded border p-2"
@@ -460,66 +464,13 @@ function ReceptionContent() {
                   </p>
                 </Link>
 
-                <button
-                  type="button"
-                  onClick={() => handleAddToQueue(String(p.reg_no))}
-                  className="shrink-0 rounded border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-xs font-medium text-emerald-800 hover:bg-emerald-100"
-                >
-                  + Queue
-                </button>
+                
               </div>
             ))}
           </div>
         </section>
 
-        <section className="rounded-xl border bg-white p-5 shadow-sm">
-          <div className="mb-4 flex items-center justify-between gap-2">
-            <h2 className="text-lg font-bold text-emerald-950">
-              Today&apos;s Live Queue ({queue.length})
-            </h2>
-
-            {queue.length > 0 && (
-              <button
-                type="button"
-                disabled={clearingQueue}
-                onClick={handleClearQueue}
-                className={`rounded border px-2.5 py-1 text-xs font-medium disabled:opacity-60 ${
-                  confirmClear
-                    ? 'border-red-600 bg-red-600 text-white hover:bg-red-700'
-                    : 'border-red-200 bg-red-50 text-red-700 hover:bg-red-100'
-                }`}
-              >
-                {clearingQueue
-                  ? 'Clearing...'
-                  : confirmClear
-                  ? 'Confirm Clear'
-                  : 'Clear Queue'}
-              </button>
-            )}
-          </div>
-
-          {queue.length === 0 ? (
-            <p className="text-sm text-slate-500">No tokens issued today.</p>
-          ) : (
-            <ul className="space-y-2 text-sm">
-              {queue.map((item, idx) => (
-                <li
-                  key={item.id}
-                  className="flex items-center justify-between rounded border px-3 py-2"
-                >
-                  <span>
-                    #{item.reg_no} — {item.patients?.patient_name || 'Patient'}
-                  </span>
-                  <span className="text-xs font-medium text-emerald-700">
-                    {item.token_no
-                      ? `Token #${item.token_no} (${item.status || 'Waiting'})`
-                      : item.status || `Token ${idx + 1}`}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
+        
       </div>
     </main>
   );
