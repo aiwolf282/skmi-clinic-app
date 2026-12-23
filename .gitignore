@@ -5,3 +5,6 @@ build/
 .env*.local
 *.bak.*
 .DS_Store
+
+.backups/
+tsconfig.tsbuildinfo
