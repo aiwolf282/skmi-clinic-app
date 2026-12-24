@@ -435,7 +435,7 @@ function ReceptionWorkspaceContent() {
       return;
     }
 
-    setNoticeMsg(`Updated patient #${payload.reg_no} — ${payload.name}.`);
+    setNoticeMsg(`Updated patient #${payload.reg_no} — ${payload.patient_name}.`);
     setEditingPatient(null);
     await loadPatients(branchKey);
   }
