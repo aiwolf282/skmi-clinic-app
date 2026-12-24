@@ -37,3 +37,25 @@ textarea::-webkit-input-placeholder {
   color: #475569;
   opacity: 1;
 }
+
+/* Match clinic-queue-app surface & visibility defaults */
+@layer base {
+  body {
+    background-color: #f8fafc;
+    color: #0f172a;
+  }
+
+  input,
+  select,
+  textarea {
+    color-scheme: light;
+    background-color: #ffffff;
+    color: #0f172a;
+  }
+
+  input::placeholder,
+  textarea::placeholder {
+    color: #64748b;
+    opacity: 1;
+  }
+}

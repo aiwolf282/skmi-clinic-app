@@ -148,6 +148,8 @@ function ReceptionWorkspaceContent() {
   const [nextOpen, setNextOpen] = useState('Sun, 6 Dec, 2026');
   const [showHoursModal, setShowHoursModal] = useState(false);
   const [showVisitedModal, setShowVisitedModal] = useState(false);
+  const [visitedRange, setVisitedRange] = useState<"today" | "7d" | "all">("all");
+  const [visitedType, setVisitedType] = useState<"all" | "consultation" | "medicine" | "online" | "walkin">("all");
   const [showQrModal, setShowQrModal] = useState(false);
   const [showTvModal, setShowTvModal] = useState(false);
 
@@ -278,7 +280,7 @@ function ReceptionWorkspaceContent() {
   }, [selectedClinicId, branchKey, activeClinic, supabase, loadEntries, loadPatients]);
 
   const activeQueue = useMemo(
-    () => entries.filter((e) => e.status.toLowerCase() === 'waiting'),
+    () => entries.filter((e) => ['waiting', 'in-consult'].includes(e.status.toLowerCase())),
     [entries]
   );
 
@@ -286,6 +288,40 @@ function ReceptionWorkspaceContent() {
     () => entries.filter((e) => ['completed', 'cancelled'].includes(e.status.toLowerCase())),
     [entries]
   );
+
+  const filteredVisitedEntries = useMemo(() => {
+    const now = new Date();
+    const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    const sevenDaysAgo = now.getTime() - 7 * 24 * 60 * 60 * 1000;
+
+    return visitedEntries.filter((row) => {
+      if (visitedRange !== "all") {
+        const ts = new Date(row.created_at).getTime();
+        if (Number.isNaN(ts)) return false;
+        const inRange = visitedRange === "today" ? ts >= startOfToday : ts >= sevenDaysAgo;
+        if (!inRange) return false;
+      }
+
+      if (visitedType === "all") return true;
+      const purpose = (row.visit_purpose ?? "").toLowerCase();
+      const booking = (row.booking_type ?? "").toLowerCase();
+
+      if (visitedType === "consultation") return purpose.includes("consult");
+      if (visitedType === "medicine") return purpose.includes("medicine") || purpose.includes("pickup");
+      if (visitedType === "online") return booking.includes("online");
+      if (visitedType === "walkin") return booking.includes("walk") || (!booking.includes("online") && !purpose.includes("medicine"));
+      return true;
+    });
+  }, [visitedEntries, visitedRange, visitedType]);
+
+  const visitedTotals = useMemo(() => {
+    const totalVisits = filteredVisitedEntries.length;
+    const totalPatients = filteredVisitedEntries.reduce(
+      (sum, row) => sum + (Number(row.patient_count) > 0 ? Number(row.patient_count) : 1),
+      0
+    );
+    return { totalVisits, totalPatients };
+  }, [filteredVisitedEntries]);
 
   const filteredPatients = useMemo(() => {
     const q = patientSearch.trim().toLowerCase();
@@ -484,13 +520,19 @@ function ReceptionWorkspaceContent() {
     await loadEntries(activeClinic.id);
   }
 
-  async function updateEntryStatus(entryId: string, status: 'waiting' | 'completed' | 'cancelled') {
+  async function updateEntryStatus(
+    entryId: string,
+    status: 'waiting' | 'in-consult' | 'completed' | 'cancelled'
+  ) {
     if (!supabase || !activeClinic) return;
     const { error } = await supabase.from('queue_entries').update({ status }).eq('id', entryId);
     if (error) {
       setErrorMsg(`Status update failed: ${error.message}`);
       return;
     }
+    setEntries((prev) =>
+      prev.map((row) => (row.id === entryId ? { ...row, status } : row))
+    );
     await loadEntries(activeClinic.id);
   }
 
@@ -730,7 +772,7 @@ function ReceptionWorkspaceContent() {
             {filteredPatients.length === 0 ? (
               <div className="p-6 text-center text-sm text-slate-500">No matching patients found.</div>
             ) : (
-              filteredPatients.slice(0, 150).map((p) => {
+              filteredPatients.map((p) => {
                 const alreadyWaiting = activeQueue.some(
                   (row) => (row.register_number ?? '').toLowerCase() === p.reg_no.toLowerCase()
                 );
@@ -808,13 +850,31 @@ function ReceptionWorkspaceContent() {
                   </div>
 
                   <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => void updateEntryStatus(row.id, 'completed')}
-                      className="rounded-xl bg-emerald-700 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-800"
-                    >
-                      Call In
-                    </button>
+                    {row.visit_purpose === 'medicine-pickup' ? (
+                      <button
+                        type="button"
+                        onClick={() => void updateEntryStatus(row.id, 'completed')}
+                        className="rounded-xl bg-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700"
+                      >
+                        Dispensed
+                      </button>
+                    ) : row.status.toLowerCase() === 'waiting' ? (
+                      <button
+                        type="button"
+                        onClick={() => void updateEntryStatus(row.id, 'in-consult')}
+                        className="rounded-xl bg-teal-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-teal-700"
+                      >
+                        Call In
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => void updateEntryStatus(row.id, 'completed')}
+                        className="rounded-xl bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
+                      >
+                        Complete
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => void updateEntryStatus(row.id, 'cancelled')}
@@ -838,43 +898,61 @@ function ReceptionWorkspaceContent() {
           >
             <h3 className="text-lg font-bold text-slate-900">Edit Patient</h3>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <input
+              <div className="">
+                <label className="mb-1 block text-xs font-semibold text-slate-600">REG.NO</label>
+                <input
                 value={editRegNo}
                 onChange={(e) => setEditRegNo(e.target.value)}
                 placeholder="REG.NO"
                 className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
               />
-              <input
+              </div>
+              <div className="">
+                <label className="mb-1 block text-xs font-semibold text-slate-600">Patient Name</label>
+                <input
                 required
                 value={editName}
                 onChange={(e) => setEditName(e.target.value)}
                 placeholder="Patient Name*"
                 className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
               />
-              <input
+              </div>
+              <div className="">
+                <label className="mb-1 block text-xs font-semibold text-slate-600">Age / Gender</label>
+                <input
                 value={editAgeGender}
                 onChange={(e) => setEditAgeGender(e.target.value)}
                 placeholder="Age / Gender"
                 className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
               />
-              <input
+              </div>
+              <div className="">
+                <label className="mb-1 block text-xs font-semibold text-slate-600">Phone</label>
+                <input
                 value={editPhone}
                 onChange={(e) => setEditPhone(e.target.value)}
                 placeholder="Phone"
                 className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
               />
-              <input
+              </div>
+              <div className="sm:col-span-2">
+                <label className="mb-1 block text-xs font-semibold text-slate-600">Address</label>
+                <input
                 value={editAddress}
                 onChange={(e) => setEditAddress(e.target.value)}
                 placeholder="Address"
                 className="rounded-lg border border-slate-300 px-3 py-2 text-sm sm:col-span-2"
               />
-              <input
+              </div>
+              <div className="sm:col-span-2">
+                <label className="mb-1 block text-xs font-semibold text-slate-600">Notes</label>
+                <input
                 value={editNotes}
                 onChange={(e) => setEditNotes(e.target.value)}
                 placeholder="Notes"
                 className="rounded-lg border border-slate-300 px-3 py-2 text-sm sm:col-span-2"
               />
+              </div>
             </div>
             <div className="flex justify-end gap-2 pt-2">
               <button
@@ -940,25 +1018,56 @@ function ReceptionWorkspaceContent() {
       {showVisitedModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
           <div className="flex max-h-[80vh] w-full max-w-2xl flex-col space-y-4 rounded-2xl bg-white p-6">
-            <div className="flex items-center justify-between">
-              <h3 className="text-lg font-bold">Visited Patients ({visitedEntries.length})</h3>
-              <button type="button" onClick={() => setShowVisitedModal(false)} className="rounded-lg border px-3 py-1 text-sm">
-                Close
-              </button>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-lg font-bold">Visited Patients ({filteredVisitedEntries.length})</h3>
+              <div className="flex items-center gap-1.5">
+                {([
+                  ["today", "Today"],
+                  ["7d", "Last 7 Days"],
+                  ["all", "All Time"],
+                ] as const).map(([key, label]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => setVisitedRange(key)}
+                    className={`rounded-lg border px-3 py-1 text-xs font-medium ${visitedRange === key ? "border-emerald-700 bg-emerald-700 text-white" : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"}`}
+                  >
+                    {label}
+                  </button>
+                ))}
+                <button type="button" onClick={() => setShowVisitedModal(false)} className="rounded-lg border px-3 py-1 text-sm">
+                  Close
+                </button>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {([
+                ["all", "All Types"],
+                ["consultation", "Consultation"],
+                ["medicine", "Medicine Pickup"],
+                ["online", "Online"],
+                ["walkin", "Walk-in"],
+              ] as const).map(([key, label]) => (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => setVisitedType(key)}
+                  className={`rounded-full border px-3 py-1 text-xs font-medium ${visitedType === key ? "border-slate-900 bg-slate-900 text-white" : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"}`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <div className="flex flex-wrap items-center gap-6 text-sm font-semibold text-slate-800">
+              <span>Total Visits: {visitedTotals.totalVisits}</span>
+              <span>Total Patients: {visitedTotals.totalPatients}</span>
             </div>
             <div className="divide-y divide-slate-100 overflow-y-auto rounded-xl border">
-              {visitedEntries.map((row) => (
+              {filteredVisitedEntries.map((row) => (
                 <div key={row.id} className="flex items-center justify-between px-4 py-2.5 text-sm">
                   <span>
                     #{row.token_number} — <strong>{row.patient_name}</strong> ({row.status})
                   </span>
-                  <button
-                    type="button"
-                    onClick={() => void updateEntryStatus(row.id, 'waiting')}
-                    className="rounded border border-amber-300 bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-900"
-                  >
-                    Re-queue
-                  </button>
                 </div>
               ))}
             </div>
