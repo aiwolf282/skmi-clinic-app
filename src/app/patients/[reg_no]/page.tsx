@@ -260,7 +260,7 @@ function PatientProfileContent({ params }: { params: Promise<{ reg_no: string }>
             href={branch ? `/reception?branch=${branch}` : '/'}
             className="rounded-lg border bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
           >
-            &larr; Back to Reception
+            &larr; Back to Reception & Queue
           </Link>
           <button
             type="button"

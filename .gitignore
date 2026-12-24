@@ -8,3 +8,5 @@ build/
 
 .backups/
 tsconfig.tsbuildinfo
+.env.import
+.env.import

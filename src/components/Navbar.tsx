@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 
 const NAV_ITEMS = [
-  { href: '/', label: 'Reception' },
+  { href: '/', label: 'Branches' },
   { href: '/consultations', label: 'Consultations & Rx' },
   { href: '/pharmacy', label: 'Pharmacy & Stock' },
   { href: '/billing', label: 'Billing' },
@@ -22,7 +22,6 @@ export default function Navbar() {
           <Link href="/" className="text-lg font-bold tracking-wide text-emerald-100">
             SREEKUMAR MARUTHUVA ILLAM
           </Link>
-        <a href="https://clinic-queue-app-kappa.vercel.app" target="_blank" rel="noopener noreferrer" className="rounded-lg border border-emerald-700 px-3 py-1.5 text-sm font-semibold text-emerald-800 hover:bg-emerald-700 hover:text-white">Queue ↗</a>
           <span className="ml-2 rounded bg-emerald-800 px-2 py-0.5 text-xs text-emerald-200">
             NAGERCOIL
           </span>
