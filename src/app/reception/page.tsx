@@ -3,6 +3,7 @@
 import React, { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import { useStaffProfile } from '@/hooks/useStaffProfile';
 
 type QueueClinic = {
   id: string;
@@ -151,6 +152,8 @@ function ReceptionWorkspaceContent() {
   const [showTvModal, setShowTvModal] = useState(false);
 
   const supabase = useMemo(() => getSupabaseClient(), []);
+  const { profile: staffProfile } = useStaffProfile();
+  const isBranchLocked = staffProfile?.role === 'staffnagercoil' || staffProfile?.role === 'adminnagercoil' || staffProfile?.role === 'stafftenkasi' || staffProfile?.role === 'admintenkasi';
 
   const loadClinics = useCallback(async () => {
     if (!supabase) {
@@ -536,26 +539,28 @@ function ReceptionWorkspaceContent() {
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <select
-            aria-label="Branch selector"
-            value={selectedClinicId}
-            onChange={(e) => {
-              setSelectedClinicId(e.target.value);
-              updateBranchUrl(e.target.value);
-            }}
-            className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-medium"
-          >
-            {clinics.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name} ({inferBranchKey(c)})
-              </option>
-            ))}
-          </select>
-          <a href="/" className="rounded-xl border border-slate-300 px-3 py-2 text-sm font-medium hover:bg-slate-50">
-            ← Switch Branch
-          </a>
-        </div>
+        {!isBranchLocked && (
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              aria-label="Branch selector"
+              value={selectedClinicId}
+              onChange={(e) => {
+                setSelectedClinicId(e.target.value);
+                updateBranchUrl(e.target.value);
+              }}
+              className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-medium"
+            >
+              {clinics.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name} ({inferBranchKey(c)})
+                </option>
+              ))}
+            </select>
+            <a href="/" className="rounded-xl border border-slate-300 px-3 py-2 text-sm font-medium hover:bg-slate-50">
+              ← Switch Branch
+            </a>
+          </div>
+        )}
       </section>
 
       <section className="flex flex-wrap items-center justify-between gap-3">
