@@ -1,7 +1,8 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import type { SupabaseClient } from '@supabase/supabase-js';
+import { supabase as authSupabase } from '@/lib/supabase';
 
 export type StaffRole =
   | 'staffnagercoil'
@@ -26,16 +27,8 @@ const ROLE_META: Record<StaffRole, { branch: BranchKey; isAdmin: boolean; label:
   admintenkasi: { branch: 'tenkasi', isAdmin: true, label: 'Admin · Tenkasi' },
 };
 
-let hookSupabase: SupabaseClient | null = null;
-
 function getSupabase(): SupabaseClient | null {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-  if (!url || !key) return null;
-  if (!hookSupabase) {
-    hookSupabase = createClient(url, key);
-  }
-  return hookSupabase;
+  return authSupabase ?? null;
 }
 
 export function useStaffProfile() {

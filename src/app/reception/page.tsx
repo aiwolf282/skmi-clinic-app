@@ -112,7 +112,8 @@ function buildQrMatrix(text: string, size = 21): boolean[][] {
 function ReceptionWorkspaceContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const requestedBranch = (searchParams.get('branch') ?? 'nagercoil').toLowerCase();
+  const rawBranchParam = searchParams.get('branch')?.toLowerCase() ?? null;
+  const requestedBranch = rawBranchParam ?? (staffProfile?.branch ? staffProfile.branch.toLowerCase() : 'nagercoil');
 
   const [clinics, setClinics] = useState<QueueClinic[]>([]);
   const [selectedClinicId, setSelectedClinicId] = useState('');
@@ -154,7 +155,8 @@ function ReceptionWorkspaceContent() {
   const [showTvModal, setShowTvModal] = useState(false);
 
   const supabase = useMemo(() => getSupabaseClient(), []);
-  const { profile: staffProfile } = useStaffProfile();
+  const { profile: staffProfile, loading: profileLoading } = useStaffProfile();
+  const patientFetchIdRef = React.useRef(0);
   const isBranchLocked = staffProfile?.role === 'staffnagercoil' || staffProfile?.role === 'adminnagercoil' || staffProfile?.role === 'stafftenkasi' || staffProfile?.role === 'admintenkasi';
 
   const loadClinics = useCallback(async () => {
@@ -174,7 +176,7 @@ function ReceptionWorkspaceContent() {
         list.find((c) => c.id === requestedBranch || c.legacy_id === requestedBranch) ??
         list.find((c) => inferBranchKey(c) === requestedBranch) ??
         list[0];
-      setSelectedClinicId((prev) => (prev && list.some((c) => c.id === prev) ? prev : matched.id));
+      setSelectedClinicId(matched.id);
     }
   }, [requestedBranch, supabase]);
 
@@ -199,6 +201,7 @@ function ReceptionWorkspaceContent() {
   const loadPatients = useCallback(
     async (branch: string) => {
       if (!supabase) return;
+      const reqId = ++patientFetchIdRef.current;
       const normalized = (branch || 'nagercoil').toLowerCase();
       const pageSize = 1000;
       const maxRows = 10000;
@@ -241,14 +244,16 @@ function ReceptionWorkspaceContent() {
         return String(a.reg_no ?? '').localeCompare(String(b.reg_no ?? ''));
       });
 
+      if (reqId !== patientFetchIdRef.current) return;
       setPatients(sorted);
       setPatientTotal(result.count ?? sorted.length);
     },
     [supabase]
   );
   useEffect(() => {
+    if (profileLoading) return;
     void loadClinics();
-  }, [loadClinics]);
+  }, [loadClinics, profileLoading]);
 
   const activeClinic = useMemo(
     () => clinics.find((c) => c.id === selectedClinicId) ?? null,
