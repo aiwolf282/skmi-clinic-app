@@ -27,7 +27,7 @@ const ROLE_META: Record<StaffRole, { branch: BranchKey; isAdmin: boolean; label:
   admintenkasi: { branch: 'tenkasi', isAdmin: true, label: 'Admin · Tenkasi' },
 };
 
-function getSupabase(): SupabaseClient | null {
+function getSupabase(): SupabaseClient<any, any, any> | null {
   return authSupabase ?? null;
 }
 

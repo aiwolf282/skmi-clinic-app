@@ -112,6 +112,8 @@ function buildQrMatrix(text: string, size = 21): boolean[][] {
 function ReceptionWorkspaceContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
+  const { profile: staffProfile, loading: profileLoading } = useStaffProfile();
+  const patientFetchIdRef = React.useRef(0);
   const rawBranchParam = searchParams.get('branch')?.toLowerCase() ?? null;
   const requestedBranch = rawBranchParam ?? (staffProfile?.branch ? staffProfile.branch.toLowerCase() : 'nagercoil');
 
@@ -155,8 +157,6 @@ function ReceptionWorkspaceContent() {
   const [showTvModal, setShowTvModal] = useState(false);
 
   const supabase = useMemo(() => getSupabaseClient(), []);
-  const { profile: staffProfile, loading: profileLoading } = useStaffProfile();
-  const patientFetchIdRef = React.useRef(0);
   const isBranchLocked = staffProfile?.role === 'staffnagercoil' || staffProfile?.role === 'adminnagercoil' || staffProfile?.role === 'stafftenkasi' || staffProfile?.role === 'admintenkasi';
 
   const loadClinics = useCallback(async () => {
