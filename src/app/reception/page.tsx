@@ -569,8 +569,8 @@ function ReceptionWorkspaceContent() {
 
   const qrUrl =
     typeof window !== 'undefined'
-      ? `${window.location.origin}/reception?branch=${branchKey}&checkin=1`
-      : `http://localhost:3000/reception?branch=${branchKey}&checkin=1`;
+      ? `${window.location.origin}/patient/login?branch=${branchKey}`
+      : `http://localhost:3000/patient/login?branch=${branchKey}`;
   const qrMatrix = useMemo(() => buildQrMatrix(qrUrl, 21), [qrUrl]);
 
   return (
@@ -1083,7 +1083,8 @@ function ReceptionWorkspaceContent() {
       {showQrModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
           <div className="w-full max-w-sm space-y-4 rounded-2xl bg-white p-6 text-center">
-            <h3 className="text-lg font-bold">Desk QR</h3>
+            <h3 className="text-lg font-bold">Patient Check-In QR</h3>
+            <p className="text-xs text-slate-500">Scan to open Patient Login for {branchKey}</p>
             <svg width="189" height="189" viewBox={`0 0 ${qrMatrix.length} ${qrMatrix.length}`} className="mx-auto">
               {qrMatrix.map((row, r) =>
                 row.map((cell, c) => (cell ? <rect key={`${r}-${c}`} x={c} y={r} width={1} height={1} fill="#0f172a" /> : null))
