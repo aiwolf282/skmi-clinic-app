@@ -1,4 +1,5 @@
 'use client';
+import QRCode from "qrcode";
 
 import React, { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
@@ -555,23 +556,72 @@ function ReceptionWorkspaceContent() {
   async function saveHours(e: React.FormEvent) {
     e.preventDefault();
     if (!supabase || !activeClinic) return;
-    const { error } = await supabase
-      .from('queue_clinics')
-      .update({ avg_consult_minutes: avgMins, avg_consult_mins: avgMins })
-      .eq('id', activeClinic.id);
+    const safeMins = Math.max(1, Math.min(60, Number(avgMins) || 10));
+    const fullPayload = {
+      avg_consult_minutes: safeMins,
+      avg_consult_mins: safeMins,
+      hours_label: hoursLabel.trim(),
+      open_days: openDays.trim(),
+      next_open: nextOpen.trim(),
+    };
+    let { error } = await supabase
+      .from("queue_clinics")
+      .update(fullPayload)
+      .eq("id", activeClinic.id);
+    let savedExtended = !error;
+    if (error) {
+      const fallback = await supabase
+        .from("queue_clinics")
+        .update({ avg_consult_minutes: safeMins, avg_consult_mins: safeMins })
+        .eq("id", activeClinic.id);
+      error = fallback.error;
+    }
     if (error) {
       setErrorMsg(`Save hours failed: ${error.message}`);
       return;
     }
+    setAvgMins(safeMins);
+    setClinics((prev) =>
+      prev.map((c) =>
+        c.id === activeClinic.id
+          ? ({
+              ...c,
+              avg_consult_minutes: safeMins,
+              avg_consult_mins: safeMins,
+              hours_label: hoursLabel.trim(),
+              open_days: openDays.trim(),
+              next_open: nextOpen.trim(),
+            } as QueueClinic)
+          : c
+      )
+    );
+    setErrorMsg(null);
     setShowHoursModal(false);
-    setNoticeMsg('Hours & wait settings saved.');
+    setNoticeMsg(
+      savedExtended
+        ? "Hours & wait settings saved."
+        : "Saved avg wait minutes (hours/open-days columns not in queue_clinics yet)."
+    );
   }
 
   const qrUrl =
     typeof window !== 'undefined'
       ? `${window.location.origin}/patient/login?branch=${branchKey}`
       : `http://localhost:3000/patient/login?branch=${branchKey}`;
-  const qrMatrix = useMemo(() => buildQrMatrix(qrUrl, 21), [qrUrl]);
+  const [qrDataUrl, setQrDataUrl] = useState<string>("");
+  useEffect(() => {
+    let active = true;
+    QRCode.toDataURL(qrUrl, { width: 220, margin: 4, errorCorrectionLevel: "M" })
+      .then((url) => {
+        if (active) setQrDataUrl(url);
+      })
+      .catch(() => {
+        if (active) setQrDataUrl("");
+      });
+    return () => {
+      active = false;
+    };
+  }, [qrUrl]);
 
   return (
     <main className="mx-auto max-w-7xl space-y-6 p-6">
@@ -981,38 +1031,103 @@ function ReceptionWorkspaceContent() {
 
       {showHoursModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
-          <form onSubmit={(e) => void saveHours(e)} className="w-full max-w-md space-y-4 rounded-2xl bg-white p-6">
-            <h3 className="text-lg font-bold">Edit Hours &amp; Wait</h3>
-            <input
-              value={hoursLabel}
-              onChange={(e) => setHoursLabel(e.target.value)}
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-            />
-            <input
-              type="number"
-              min={1}
-              max={60}
-              value={avgMins}
-              onChange={(e) => setAvgMins(Number(e.target.value))}
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-            />
-            <div className="grid grid-cols-2 gap-2">
+          <form onSubmit={(e) => void saveHours(e)} className="w-full max-w-md space-y-4 rounded-2xl border border-slate-200 bg-white p-6 shadow-xl">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h3 className="text-lg font-bold text-slate-900">Edit Hours &amp; Wait</h3>
+                <p className="text-xs text-slate-500">Branch: <span className="font-semibold uppercase text-slate-700">{branchKey}</span></p>
+              </div>
+              <button type="button" onClick={() => setShowHoursModal(false)} className="rounded-lg px-2 py-1 text-xs text-slate-500 hover:bg-slate-100">
+                ESC
+              </button>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {["10:00 AM - 1:30 PM", "9:00 AM - 2:00 PM", "5:00 PM - 8:30 PM"].map((preset) => (
+                <button
+                  key={preset}
+                  type="button"
+                  onClick={() => setHoursLabel(preset)}
+                  className="rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-emerald-50 hover:border-emerald-200 hover:text-emerald-800"
+                >
+                  {preset}
+                </button>
+              ))}
+            </div>
+            <div className="space-y-1">
+              <label className="block text-xs font-semibold text-slate-700">Clinic Hours</label>
               <input
-                value={openDays}
-                onChange={(e) => setOpenDays(e.target.value)}
-                className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
-              />
-              <input
-                value={nextOpen}
-                onChange={(e) => setNextOpen(e.target.value)}
-                className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                value={hoursLabel}
+                onChange={(e) => setHoursLabel(e.target.value)}
+                placeholder="e.g. 10:00 AM - 1:30 PM"
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
               />
             </div>
-            <div className="flex justify-end gap-2">
-              <button type="button" onClick={() => setShowHoursModal(false)} className="rounded-lg border px-4 py-2 text-sm">
+            <div className="space-y-1">
+              <label className="block text-xs font-semibold text-slate-700">Average Minutes per Slot</label>
+              <input
+                type="number"
+                min={1}
+                max={60}
+                value={avgMins}
+                onChange={(e) => setAvgMins(Number(e.target.value))}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              />
+              <p className="text-[11px] text-slate-500">Used to estimate patient wait times (1–60 mins).</p>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <label className="block text-xs font-semibold text-slate-700">Open Days</label>
+                <input
+                  value={openDays}
+                  onChange={(e) => setOpenDays(e.target.value)}
+                  placeholder="e.g. Sun, Mon-Sat"
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="block text-xs font-semibold text-slate-700">Next Opening Date</label>
+                <input
+                  type="date"
+                  onChange={(e) => {
+                    if (!e.target.value) return;
+                    const [y, m, d] = e.target.value.split("-").map(Number);
+                    const dt = new Date(y, (m || 1) - 1, d || 1);
+                    setNextOpen(dt.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", year: "numeric" }));
+                  }}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                />
+                <input
+                  value={nextOpen}
+                  onChange={(e) => setNextOpen(e.target.value)}
+                  placeholder="e.g. Sun, 6 Dec, 2026"
+                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs text-slate-700"
+                />
+                <div className="flex flex-wrap gap-1 pt-0.5">
+                  {[
+                    { label: "Tomorrow", offset: 1 },
+                    { label: "+7 days", offset: 7 },
+                  ].map((opt) => (
+                    <button
+                      key={opt.label}
+                      type="button"
+                      onClick={() => {
+                        const dt = new Date();
+                        dt.setDate(dt.getDate() + opt.offset);
+                        setNextOpen(dt.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", year: "numeric" }));
+                      }}
+                      className="rounded border border-slate-200 bg-white px-2 py-0.5 text-[11px] text-slate-600 hover:bg-slate-100"
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button type="button" onClick={() => setShowHoursModal(false)} className="rounded-lg border border-slate-300 px-4 py-2 text-sm">
                 Close
               </button>
-              <button type="submit" className="rounded-lg bg-emerald-700 px-4 py-2 text-sm font-semibold text-white">
+              <button type="submit" className="rounded-lg bg-emerald-700 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-800">
                 Save
               </button>
             </div>
@@ -1085,11 +1200,13 @@ function ReceptionWorkspaceContent() {
           <div className="w-full max-w-sm space-y-4 rounded-2xl bg-white p-6 text-center">
             <h3 className="text-lg font-bold">Patient Check-In QR</h3>
             <p className="text-xs text-slate-500">Scan to open Patient Login for {branchKey}</p>
-            <svg width="189" height="189" viewBox={`0 0 ${qrMatrix.length} ${qrMatrix.length}`} className="mx-auto">
-              {qrMatrix.map((row, r) =>
-                row.map((cell, c) => (cell ? <rect key={`${r}-${c}`} x={c} y={r} width={1} height={1} fill="#0f172a" /> : null))
+            <div className="mx-auto inline-block rounded-xl border border-slate-200 bg-white p-3">
+              {qrDataUrl ? (
+                <img src={qrDataUrl} alt="Patient Check-In QR Code" className="mx-auto h-48 w-48" />
+              ) : (
+                <div className="flex h-48 w-48 items-center justify-center text-xs text-slate-400">Generating QR...</div>
               )}
-            </svg>
+            </div>
             <div className="break-all rounded-lg bg-slate-100 p-2 font-mono text-[11px]">{qrUrl}</div>
             <div className="flex justify-center gap-2">
               <button type="button" onClick={() => window.print()} className="rounded-lg bg-emerald-700 px-4 py-2 text-sm font-semibold text-white">
