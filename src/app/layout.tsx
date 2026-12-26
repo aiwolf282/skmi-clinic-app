@@ -21,7 +21,7 @@ function HeaderBar() {
     setBranch(params.get('branch'));
   }, [pathname]);
 
-  if (pathname === '/login') {
+  if (pathname === '/login' || pathname?.startsWith('/patient')) {
     return null;
   }
 

@@ -8,3 +8,12 @@ export const supabase = createClient(supabaseUrl, supabaseKey, {
     schema: 'skmi_clinic',
   },
 });
+
+export const publicSupabase = createClient(supabaseUrl, supabaseKey, {
+  db: {
+    schema: 'public',
+  },
+  auth: {
+    storageKey: 'skmi-public-auth-token',
+  },
+});

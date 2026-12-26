@@ -7,6 +7,7 @@ import { useStaffProfile } from '@/hooks/useStaffProfile';
 
 export default function Navbar() {
   const pathname = usePathname();
+  if (pathname?.startsWith('/patient')) return null;
   const router = useRouter();
   const { supabase, profile, roleLabel, branch, isAdmin, loading, errorMsg, signOut } = useStaffProfile();
   const [signingOut, setSigningOut] = useState(false);
